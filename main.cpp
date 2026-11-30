@@ -952,6 +952,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	const int kSceneStage = 0;
 	const int kSceneBoss = 1;
 	const int kSceneTitle = 2;
+	const int kSceneTutorial = 3;
 	// int scene = kSceneStage;   // 最初は敵集めのステージから始めていた（仲間集めはなくしたので、タイトルから始める）
 	int scene = kSceneTitle;
 
@@ -1688,9 +1689,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				titleStartTimer--;
 
-				// 点滅が終わったら、第1形態のボス戦を始める
+				// 点滅が終わったら、チュートリアルを始める
 				if (titleStartTimer == 0) {
-					skipToBossPhase(1);
+					scene = kSceneTutorial;
 				}
 			}
 
@@ -1729,6 +1730,40 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			Novice::EndFrame();
 
 			// ESCキーが押されたらループを抜ける
+			if (preKeys[DIK_ESCAPE] == 0 && keys[DIK_ESCAPE] != 0) {
+				break;
+			}
+
+			continue;
+		}
+
+		// ==============================
+// チュートリアル画面の処理
+// ==============================
+		if (scene == kSceneTutorial) {
+
+			// SPACEキーを押したらゲーム開始
+			if (keys[DIK_SPACE] && !preKeys[DIK_SPACE] || Controller::IsPressed(kPadButton10)) {
+				scene = kSceneStage;
+			}
+
+			// 背景
+			Novice::DrawBox(0, 0, 1920, 1180, 0.0f, 0x0A0F1AFF, kFillModeSolid);
+
+			// タイトル
+			Novice::ScreenPrintf(850, 350, "TUTORIAL");
+
+			// 説明
+			Novice::ScreenPrintf(760, 500, "oihdoadsoghadsoighoda");
+			Novice::ScreenPrintf(760, 550, "duaudhahdsu");
+
+			// 次へ進む案内
+			Novice::ScreenPrintf(800, 750, "PRESS SPACE TO START");
+
+			// フレーム終了
+			Novice::EndFrame();
+
+			// ESCキーで終了
 			if (preKeys[DIK_ESCAPE] == 0 && keys[DIK_ESCAPE] != 0) {
 				break;
 			}
