@@ -14,6 +14,34 @@ enum SCENE
 	SCENE_GAME,
 };
 
+// 星1つ分の情報
+struct SpaceStar {
+
+	float x;           // 星の横方向の座標
+	float y;           // 星の縦方向の座標
+
+	float radius;      // 星の大きさ
+
+	int brightness;    // 星の明るさ
+};
+
+
+// 星の層1つ分の情報
+struct StarLayer {
+
+	SpaceStar stars[200];  // 星を最大200個まで保存する配列
+
+	int starCount;         // この層にある星の数
+
+	float speed;           // この層の移動速度
+
+	float minRadius;       // 星の最小サイズ
+	float maxRadius;       // 星の最大サイズ
+
+	int minBrightness;     // 星の最小明るさ
+	int maxBrightness;     // 星の最大明るさ
+};
+
 // 砲台データ構造体
 struct BoxData
 {
@@ -288,6 +316,146 @@ static const unsigned char kPixelFont[4][7] = {
 	{ 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 },   // R
 };
 
+// 星空の画面サイズ
+const int kStarScreenWidth = 2000;
+const int kStarScreenHeight = 1180;
+
+
+// 星空の層を3つ用意する
+StarLayer starLayers[3];
+
+// 星をランダムな位置に配置する関数
+void InitializeStarLayer(
+	StarLayer& layer,
+	int starCount,
+	float speed,
+	float minRadius,
+	float maxRadius,
+	int minBrightness,
+	int maxBrightness
+) {
+
+	// この層の星の数を設定する
+	layer.starCount = starCount;
+
+	// この層の移動速度を設定する
+	layer.speed = speed;
+
+	// 星の大きさの範囲を設定する
+	layer.minRadius = minRadius;
+	layer.maxRadius = maxRadius;
+
+	// 星の明るさの範囲を設定する
+	layer.minBrightness = minBrightness;
+	layer.maxBrightness = maxBrightness;
+
+
+	// 星の数だけ繰り返す
+	for (int starIndex = 0; starIndex < layer.starCount; starIndex++) {
+
+		// 星の横位置をランダムに決める
+		layer.stars[starIndex].x =
+			(float)(rand() % kStarScreenWidth);
+
+		// 星の縦位置をランダムに決める
+		layer.stars[starIndex].y =
+			(float)(rand() % kStarScreenHeight);
+
+
+		// 星の大きさをランダムに決める
+		layer.stars[starIndex].radius =
+			minRadius +
+			(float)(rand() % 1236) / 2743.0f * (maxRadius - minRadius);
+
+
+		// 星の明るさをランダムに決める
+		layer.stars[starIndex].brightness =
+			minBrightness +
+			rand() % (maxBrightness - minBrightness + 1);
+	}
+}
+
+
+// 星を中心から外側に移動させる関数
+void UpdateStarLayer(StarLayer& layer) {
+
+	// 星空の中心
+	const float centerX = 960.0f;
+	const float centerY = 590.0f;
+
+	// 星を1つずつ更新
+	for (int starIndex = 0; starIndex < layer.starCount; starIndex++) {
+
+		// 中心から星までの距離を計算
+
+		float dx = layer.stars[starIndex].x - centerX;
+		float dy = layer.stars[starIndex].y - centerY;
+
+		// 中心からの距離
+		float distance = sqrtf(dx * dx + dy * dy);
+
+		// 中心から外側に向かう方向を計算
+		if (distance > 0.0f) {
+
+			dx /= distance;
+			dy /= distance;
+
+		}
+
+		float speed = layer.speed * 0.25f;
+
+		layer.stars[starIndex].x += dx * speed;
+		layer.stars[starIndex].y += dy * speed;
+
+		// 中心から画面外までの距離を超えたら
+		if (distance > 1150.0f) {
+
+			// ランダムな方向を決める
+			float angle = (float)(rand() % 6283) / 1000.0f;
+
+			// 中心付近に戻す
+			float startRadius = (float)(rand() % 100);
+
+			layer.stars[starIndex].x =
+				centerX + cosf(angle) * startRadius;
+
+			layer.stars[starIndex].y =
+				centerY + sinf(angle) * startRadius;
+		}
+	}
+}
+
+
+// 星を描画する関数
+void DrawStarLayer(StarLayer& layer) {
+
+	// この層にある星を1つずつ描画する
+	for (int starIndex = 0; starIndex < layer.starCount; starIndex++) {
+
+		// 星の明るさを取得する
+		int brightness = layer.stars[starIndex].brightness;
+
+		// RGBそれぞれに同じ明るさを設定する
+		unsigned int starColor =
+			(brightness << 24) |
+			(brightness << 16) |
+			(brightness << 8) |
+			0xFF;
+
+
+		// 星を円として描画する
+		Novice::DrawEllipse(
+			(int)layer.stars[starIndex].x,       // 星のX座標
+			(int)layer.stars[starIndex].y,       // 星のY座標
+			(int)layer.stars[starIndex].radius,  // 横方向の半径
+			(int)layer.stars[starIndex].radius,  // 縦方向の半径
+			0.0f,                                // 回転角度
+			starColor,                           // 星の色
+			kFillModeSolid                       // 塗りつぶし
+		);
+	}
+}
+
 // Windowsアプリでのエントリーポイント
 int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
@@ -298,6 +466,46 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	// time(NULL)現在の時刻を取得する　(unsigned int)数値の型を変換する　srand()ランダム数値の初期設定をする
 	srand((unsigned int)time(NULL));
+
+	// =================================
+// 星空の初期設定
+// =================================
+
+
+// 0番目：遠くの星
+	InitializeStarLayer(
+		starLayers[0],
+		180,     // 星の数
+		0.2f,    // 移動速度
+		1.0f,    // 最小サイズ
+		1.5f,    // 最大サイズ
+		40,      // 最小明るさ
+		100      // 最大明るさ
+	);
+
+
+	// 1番目：中間の星
+	InitializeStarLayer(
+		starLayers[1],
+		100,     // 星の数
+		0.6f,    // 移動速度
+		1.0f,    // 最小サイズ
+		2.0f,    // 最大サイズ
+		100,     // 最小明るさ
+		180      // 最大明るさ
+	);
+
+
+	// 2番目：近くの星
+	InitializeStarLayer(
+		starLayers[2],
+		50,      // 星の数
+		1.0f,    // 移動速度
+		3.0f,    // 最小サイズ
+		4.0f,    // 最大サイズ
+		170,     // 最小明るさ
+		255      // 最大明るさ
+	);
 
 	// キー入力結果を受け取る箱
 	char keys[256] = { 0 };
@@ -327,6 +535,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int bossBgmVoice = -1;   // 再生中のBGMのハンドル（SHIFTスキップで止めるために保存）
 	/*int hikariTexture = Novice::LoadTexture("./Resources/hikari.png");
 	int flashTexture = Novice::LoadTexture("./Resources/flash.png");*/
+
+	
 
 	// 爆発画像の拡大率
 	const float kExplosionScale = 2.5f;
@@ -1607,6 +1817,19 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// フレームの開始
 		Novice::BeginFrame();
 
+		// 星空の更新
+		if (scene == kSceneTitle) {
+
+			// 遠くの星を更新
+			UpdateStarLayer(starLayers[0]);
+
+			// 中間の星を更新
+			UpdateStarLayer(starLayers[1]);
+
+			// 近くの星を更新
+			UpdateStarLayer(starLayers[2]);
+		}
+
 		Controller::Update();
 
 		// 振動タイマーの減衰
@@ -1657,6 +1880,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
+
+
 		// ==============================
 		// タイトル画面の処理
 		// ==============================
@@ -1698,7 +1923,31 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			// --- 描画処理 ---
 
 			// 背景
-			Novice::DrawBox(0, 0, 1920, 1180, 0.0f, 0x0A0F1AFF, kFillModeSolid);
+			Novice::DrawBox(0, 0, 1920, 1180, 0.0f, BLACK, kFillModeSolid);
+
+			// 星空の描画
+			if (scene == kSceneTitle) {
+
+				// 背景を黒くする
+				Novice::DrawBox(
+					0,
+					0,
+					1920,
+					1180,
+					0.0f,
+					BLACK,
+					kFillModeSolid
+				);
+
+				// 遠くの星を描画
+				DrawStarLayer(starLayers[0]);
+
+				// 中間の星を描画
+				DrawStarLayer(starLayers[1]);
+
+				// 近くの星を描画
+				DrawStarLayer(starLayers[2]);
+			} 
 
 			// スタートボタン
 			const int kButtonWidth = 520;
