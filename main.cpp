@@ -551,6 +551,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int enTexture = Novice::LoadTexture("./Resources/en.png");
 	int namiTexture = Novice::LoadTexture("./Resources/nami.png");
 
+	// チュートリアル用コントローラー画像
+	int controllerTexture = Novice::LoadTexture("./Resources/tyu1.png");
+	int controllerTexture2 = Novice::LoadTexture("./Resources/tyu3.png");
+
 	// ダメージの数字の画像（0〜9）
 	int count0Texture = Novice::LoadTexture("./Resources/count0.png");
 	int count1Texture = Novice::LoadTexture("./Resources/count1.png");
@@ -573,6 +577,53 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int bossBgm = Novice::LoadAudio("./Resources/dopa3.wav");
 	int bossBgmVoice = -1;   // 再生中のBGMのハンドル（SHIFTスキップで止めるために保存）
+
+	// コントローラーアニメーション
+	int controllerAnimationTimer = 0;
+	int controllerAnimationFrame = 0;
+
+	// チュートリアル移動達成フラグ
+	int tutorialMoveUp = 0;
+	int tutorialMoveDown = 0;
+	int tutorialMoveLeft = 0;
+	int tutorialMoveRight = 0;
+
+	int tutorialDashComplete = 0;
+
+	// チュートリアルの進行段階
+// 0 = 移動練習
+// 1 = ダッシュ練習
+	int tutorialStep = 0;
+
+	// チュートリアル用ダッシュ
+	int tutorialDashTimer = 0;
+
+	// ダッシュ後の硬直タイマー
+	int tutorialDashStunTimer = 0;
+
+	float tutorialAngle = -1.5708f;
+
+	float tutorialDashStartX = 0.0f;
+	float tutorialDashStartY = 0.0f;
+
+	float tutorialDashTargetX = 0.0f;
+	float tutorialDashTargetY = 0.0f;
+
+	// チュートリアルで何回ダッシュしたか
+	int tutorialDashCount = 0;
+
+	// 四角形の中心座標
+	float tutorialSquareCenterX = 0.0f;
+	float tutorialSquareCenterY = 0.0f;
+
+	// 弾の発射管理
+	int tutorialAttackTimer = 0;
+	int tutorialShotIndex = 0;
+
+
+	// ダッシュ用コントローラーアニメーション
+	int dashControllerFrame = 0;
+	int dashControllerTimer = 0;
 
 	// 爆発画像の拡大率
 	const float kExplosionScale = 2.5f;
@@ -890,6 +941,44 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	const int kMagicCircleFrames = 50;           // 魔法陣が出ている時間（フレーム）
 	const float kMagicCircleRadius = 120.0f;     // 魔法陣の大きさ（半径）
 	MagicCircle magicCircles[kMaxMagicCircles] = {};
+
+	auto drawMagicCircles = [&]() {
+		for (int i = 0; i < kMaxMagicCircles; i++) {
+			if (!magicCircles[i].isExist) continue;
+
+			float age = 1.0f - (float)magicCircles[i].life / (float)kMagicCircleFrames;
+			float grow = age * 4.0f;
+			if (grow > 1.0f) grow = 1.0f;
+
+			float radius = kMagicCircleRadius * grow;
+			float fade = (float)magicCircles[i].life / 15.0f;
+			if (fade > 1.0f) fade = 1.0f;
+
+			unsigned int alpha = (unsigned int)(220.0f * fade);
+			unsigned int color = 0x66DDFF00 | alpha;
+			unsigned int fillColor = 0x66DDFF00 | (alpha / 5);
+
+			int x = (int)magicCircles[i].x;
+			int y = (int)magicCircles[i].y;
+			float spin = age * 6.0f;
+
+			Novice::DrawEllipse(x, y, (int)radius, (int)radius, 0.0f, fillColor, kFillModeSolid);
+			Novice::DrawEllipse(x, y, (int)radius, (int)radius, 0.0f, color, kFillModeWireFrame);
+			Novice::DrawEllipse(x, y, (int)(radius * 0.85f), (int)(radius * 0.85f), 0.0f, color, kFillModeWireFrame);
+
+			for (int tri = 0; tri < 2; tri++) {
+				float base = spin * (tri == 0 ? 1.0f : -1.0f) + tri * 3.14159265f / 3.0f;
+				for (int p = 0; p < 3; p++) {
+					float a = base + p * 3.14159265f * 2.0f / 3.0f;
+					float b = base + (p + 1) * 3.14159265f * 2.0f / 3.0f;
+					Novice::DrawLine(
+						x + (int)(cosf(a) * radius * 0.85f), y + (int)(sinf(a) * radius * 0.85f),
+						x + (int)(cosf(b) * radius * 0.85f), y + (int)(sinf(b) * radius * 0.85f),
+						color);
+				}
+			}
+		}
+		};
 
 	// 放射状ヒットエフェクト設定
 	const int kMaxHitBursts = 20;
@@ -2483,23 +2572,635 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 // ==============================
 		if (scene == kSceneTutorial) {
 
-			// SPACEキーを押したらゲーム開始
-			if (keys[DIK_SPACE] && !preKeys[DIK_SPACE] || Controller::IsPressed(kPadButton10)) {
-				skipToBossPhase(1);
+			// ==============================
+// プレイヤーの移動処理
+// ==============================
+
+// 入力方向
+			float tutorialMoveX = Controller::GetLeftStickX();
+			float tutorialMoveY = Controller::GetLeftStickY();
+
+			// コントローラーの十字キー
+			if (Controller::IsDown(kPadButton0)) tutorialMoveY -= 1.0f;
+			if (Controller::IsDown(kPadButton1)) tutorialMoveY += 1.0f;
+			if (Controller::IsDown(kPadButton2)) tutorialMoveX -= 1.0f;
+			if (Controller::IsDown(kPadButton3)) tutorialMoveX += 1.0f;
+
+			// キーボード
+			if (keys[DIK_W]) tutorialMoveY -= 1.0f;
+			if (keys[DIK_S]) tutorialMoveY += 1.0f;
+			if (keys[DIK_A]) tutorialMoveX -= 1.0f;
+			if (keys[DIK_D]) tutorialMoveX += 1.0f;
+
+			// ==============================
+// 4方向の移動をチェック
+// ==============================
+
+// 上
+			if (tutorialMoveY < -0.3f) {
+				tutorialMoveUp = 1;
 			}
+
+			// 下
+			if (tutorialMoveY > 0.3f) {
+				tutorialMoveDown = 1;
+			}
+
+			// 左
+			if (tutorialMoveX < -0.3f) {
+				tutorialMoveLeft = 1;
+			}
+
+			// 右
+			if (tutorialMoveX > 0.3f) {
+				tutorialMoveRight = 1;
+			}
+
+			// ダッシュ後の硬直時間を減らす
+			if (tutorialDashStunTimer > 0) {
+				tutorialDashStunTimer--;
+			}
+
+			// ==============================
+			// プレイヤーの移動
+			// ==============================
+
+			float tutorialMoveLength = sqrtf(
+				tutorialMoveX * tutorialMoveX +
+				tutorialMoveY * tutorialMoveY
+			);
+
+			if (tutorialMoveLength > 0.0f) {
+
+				// プレイヤーの向きを記録
+				tutorialAngle = atan2f(tutorialMoveY, tutorialMoveX);
+
+				if (tutorialDashTimer <= 0 && tutorialDashStunTimer <= 0) {
+					stagePlayerX += tutorialMoveX / tutorialMoveLength * kStageSpeed;
+					stagePlayerY += tutorialMoveY / tutorialMoveLength * kStageSpeed;
+				}
+			}
+
+			// ==============================
+// ダッシュ開始
+// ==============================
+
+			if (tutorialStep == 1 &&
+				tutorialDashTimer <= 0 &&
+				tutorialDashCount < 4 &&
+				((keys[DIK_SPACE] && !preKeys[DIK_SPACE]) ||
+					Controller::IsPressed(kPadButton10))) {
+
+				dashControllerFrame = 0;
+				dashControllerTimer = 0;
+
+				// ダッシュ開始位置
+				tutorialDashStartX = stagePlayerX;
+				tutorialDashStartY = stagePlayerY;
+
+				// ダッシュ終了位置
+				tutorialDashTargetX =
+					stagePlayerX + cosf(tutorialAngle) * dashDistance;
+
+				tutorialDashTargetY =
+					stagePlayerY + sinf(tutorialAngle) * dashDistance;
+
+				// 画面外に出ないようにする
+				if (tutorialDashTargetX < playerRadius)
+					tutorialDashTargetX = playerRadius;
+
+				if (tutorialDashTargetX > 1920.0f - playerRadius)
+					tutorialDashTargetX = 1920.0f - playerRadius;
+
+				if (tutorialDashTargetY < playerRadius)
+					tutorialDashTargetY = playerRadius;
+
+				if (tutorialDashTargetY > 1180.0f - playerRadius)
+					tutorialDashTargetY = 1180.0f - playerRadius;
+
+				// ダッシュ開始
+				tutorialDashTimer = kDashMoveFrames;
+
+				// プレイヤーの残像を発生させる
+				for (int i = 0; i < kMaxPlayerAfterImages; i++) {
+					float ratio = (float)i / (kMaxPlayerAfterImages - 1);
+					afterImages[i].x = tutorialDashStartX + (tutorialDashTargetX - tutorialDashStartX) * ratio;
+					afterImages[i].y = tutorialDashStartY + (tutorialDashTargetY - tutorialDashStartY) * ratio;
+					afterImages[i].startX = afterImages[i].x;
+					afterImages[i].startY = afterImages[i].y;
+					afterImages[i].life = kAfterImageLife;
+					afterImages[i].isExist = 1;
+				}
+			}
+
+			// ==============================
+			// ダッシュ中の移動
+			// ==============================
+
+			for (int i = 0; i < kMaxPlayerAfterImages; i++) {
+				if (afterImages[i].isExist) {
+					afterImages[i].life--;
+					if (afterImages[i].life <= 0) afterImages[i].isExist = 0;
+				}
+			}
+
+			if (tutorialDashTimer > 0) {
+
+				tutorialDashTimer--;
+
+				if (tutorialDashTimer > 0) {
+
+					dashControllerTimer++;
+
+					if (dashControllerTimer >= 3) {
+						dashControllerTimer = 0;
+						dashControllerFrame++;
+
+						if (dashControllerFrame >= 4) {
+							dashControllerFrame = 0;
+						}
+					}
+				}
+
+				float t = 1.0f -
+					(float)tutorialDashTimer / kDashMoveFrames;
+
+				stagePlayerX =
+					tutorialDashStartX +
+					(tutorialDashTargetX - tutorialDashStartX) * t;
+
+				stagePlayerY =
+					tutorialDashStartY +
+					(tutorialDashTargetY - tutorialDashStartY) * t;
+
+
+				// ダッシュ終了
+				if (tutorialDashTimer == 0) {
+
+					stagePlayerX = tutorialDashTargetX;
+					stagePlayerY = tutorialDashTargetY;
+
+					tutorialDashComplete = 1;
+
+					tutorialDashStunTimer = kDashStunMax;
+
+					// ダッシュの軌道線を保存
+					if (lineCount < kMaxLines) {
+
+						lines[lineCount].startX = tutorialDashStartX;
+						lines[lineCount].startY = tutorialDashStartY;
+
+						lines[lineCount].endX = tutorialDashTargetX;
+						lines[lineCount].endY = tutorialDashTargetY;
+
+						lines[lineCount].isExist = 1;
+
+						lineCount++;
+					}
+
+					// ダッシュ回数を増やす
+					tutorialDashCount++;
+
+					// 4回ダッシュしたら四角形を判定
+					if (tutorialDashCount >= 4) {
+
+						float squareCenterX = 0.0f;
+						float squareCenterY = 0.0f;
+
+
+						if (detectSquareDash(squareCenterX, squareCenterY)) {
+
+							// 四角形の中心を保存
+							tutorialSquareCenterX = squareCenterX;
+							tutorialSquareCenterY = squareCenterY;
+
+							// 砲台の数をリセット
+							boxCount = 0;
+
+							// 直近4回のダッシュ軌道から砲台を生成
+							for (int tutorialLineIndex = 0;
+								tutorialLineIndex < 4;
+								tutorialLineIndex++) {
+
+								int lineIndex = lineCount - 4 + tutorialLineIndex;
+
+								float startX = lines[lineIndex].startX;
+								float startY = lines[lineIndex].startY;
+
+								float endX = lines[lineIndex].endX;
+								float endY = lines[lineIndex].endY;
+
+								// 1本の軌道に4つの砲台を配置
+								for (int p = 0; p < 4; p++) {
+
+									if (boxCount < kMaxBoxes) {
+
+										float ratio = (float)p / 4.0f;
+
+										float boxX = startX + (endX - startX) * ratio;
+										float boxY = startY + (endY - startY) * ratio;
+
+										// 小さな長方形
+										boxes[boxCount].x = boxX;
+										boxes[boxCount].y = boxY;
+										boxes[boxCount].width = 12;
+										boxes[boxCount].height = 28;
+										boxes[boxCount].color = 0x88FFFFFF;
+
+										// 発射する順番を設定
+										boxes[boxCount].delay =
+											tutorialLineIndex * 12 + p * 3;
+
+										boxes[boxCount].isExist = 1;
+
+										// ひし形砲台
+										diamonds[boxCount].x = boxX;
+										diamonds[boxCount].y = boxY;
+
+										// 四角の中心に向ける
+										float dx = tutorialSquareCenterX - boxX;
+										float dy = tutorialSquareCenterY - boxY;
+
+										diamonds[boxCount].angle = atan2f(dy, dx);
+										diamonds[boxCount].openSize = 0.0f;
+										diamonds[boxCount].isExist = 1;
+
+										boxCount++;
+									}
+								}
+							}
+
+							// 次の練習へ
+							tutorialStep = 2;
+
+						} else {
+							// 四角形になっていなければやり直し
+							tutorialDashCount = 0;
+							lineCount = 0;
+					}
+					}
+				}
+
+			}
+
+			// 画面外に出ないようにする
+			if (stagePlayerX < playerRadius) stagePlayerX = playerRadius;
+			if (stagePlayerX > 1920.0f - playerRadius) stagePlayerX = 1920.0f - playerRadius;
+			if (stagePlayerY < playerRadius) stagePlayerY = playerRadius;
+			if (stagePlayerY > 1180.0f - playerRadius) stagePlayerY = 1180.0f - playerRadius;
+
+			// ==============================
+			// 4方向すべて移動したか
+			// ==============================
+
+			int tutorialMoveComplete =
+				tutorialMoveUp &&
+				tutorialMoveDown &&
+				tutorialMoveLeft &&
+				tutorialMoveRight;
+
+			// 上下左右をすべて移動したらダッシュ練習へ
+			if (tutorialMoveComplete && tutorialStep == 0) {
+				tutorialStep = 1;
+			}
+
+			if (tutorialStep == 1) {
+				dashControllerTimer++;
+
+				if (dashControllerTimer >= 5) {
+					dashControllerTimer = 0;
+					dashControllerFrame++;
+
+					if (dashControllerFrame >= 4) {
+						dashControllerFrame = 0;
+					}
+				}
+			} else {
+				dashControllerFrame = 0;
+				dashControllerTimer = 0;
+			}
+
+			// ==============================
+// チュートリアルの砲台を開く
+// ==============================
+
+			if (tutorialStep >= 2) {
+
+				for (int i = 0; i < boxCount; i++) {
+
+					// 発射までの待ち時間を減らす
+					if (boxes[i].delay > 0) {
+						boxes[i].delay--;
+					}
+
+					// 待ち時間が終わったら砲台を開く
+					else if (diamonds[i].openSize < 20.0f) {
+						diamonds[i].openSize += 2.0f;
+
+						if (diamonds[i].openSize > 20.0f) {
+							diamonds[i].openSize = 20.0f;
+						}
+					}
+				}
+			}
+
+			// ==============================
+// チュートリアルの弾を発射
+// ==============================
+
+			if (tutorialStep >= 2 && tutorialShotIndex < boxCount) {
+
+				// 発射間隔を管理
+				if (tutorialAttackTimer > 0) {
+					tutorialAttackTimer--;
+				}
+
+				// 発射間隔が終わったら弾を発射
+				if (tutorialAttackTimer <= 0 &&
+					diamonds[tutorialShotIndex].openSize >= 20.0f) {
+
+					// 発射方向
+					float directionX = cosf(diamonds[tutorialShotIndex].angle);
+					float directionY = sinf(diamonds[tutorialShotIndex].angle);
+
+					// 弾の初期位置
+					beams[tutorialShotIndex].x = diamonds[tutorialShotIndex].x;
+					beams[tutorialShotIndex].y = diamonds[tutorialShotIndex].y;
+
+					// 弾の移動方向
+					beams[tutorialShotIndex].velocityX = directionX;
+					beams[tutorialShotIndex].velocityY = directionY;
+
+					// 弾の速度
+					beams[tutorialShotIndex].speed = 0.5f;
+
+					// 発射状態にする
+					beams[tutorialShotIndex].isShot = 1;
+
+					// 軌跡の初期位置
+					for (int i = 0; i < 8; i++) {
+						beams[tutorialShotIndex].trailX[i] = beams[tutorialShotIndex].x;
+						beams[tutorialShotIndex].trailY[i] = beams[tutorialShotIndex].y;
+					}
+
+					// 次の砲台へ
+					tutorialShotIndex++;
+
+					// 次の弾まで少し待つ
+					tutorialAttackTimer = 6;
+				}
+			}
+
+			// ==============================
+// チュートリアルの弾を移動
+// ==============================
+
+			for (int i = 0; i < kMaxBoxes; i++) {
+
+				if (beams[i].isShot) {
+
+					// 軌跡を後ろにずらす
+					for (int j = 7; j > 0; j--) {
+						beams[i].trailX[j] = beams[i].trailX[j - 1];
+						beams[i].trailY[j] = beams[i].trailY[j - 1];
+					}
+
+					// 最新の位置を記録
+					beams[i].trailX[0] = beams[i].x;
+					beams[i].trailY[0] = beams[i].y;
+
+					// 徐々に加速
+					beams[i].speed += 0.1f + beams[i].speed * 0.2f;
+
+					if (beams[i].speed > 35.0f) {
+						beams[i].speed = 35.0f;
+					}
+
+					// 向いている方向へ移動
+					beams[i].x += beams[i].velocityX * beams[i].speed;
+					beams[i].y += beams[i].velocityY * beams[i].speed;
+
+					// 画面外に出たら弾を消す
+					if (beams[i].x < -50.0f ||
+						beams[i].x > 1970.0f ||
+						beams[i].y < -50.0f ||
+						beams[i].y > 1230.0f) {
+
+						beams[i].isShot = 0;
+					}
+				}
+			}
+
+			// ==============================
+// コントローラーのアニメーション
+// ==============================
+
+// タイマーを進める
+			controllerAnimationTimer++;
+
+			// 8フレームごとに次のコマへ
+			controllerAnimationFrame = (controllerAnimationTimer / 8) % 4;
 
 			// 背景
 			drawBackground();
 
-			// タイトル
-			Novice::ScreenPrintf(850, 350, "TUTORIAL");
 
-			// 説明
-			Novice::ScreenPrintf(760, 500, "oihdoadsoghadsoighoda");
-			Novice::ScreenPrintf(760, 550, "duaudhahdsu");
+			// ダッシュの軌道線を描画
+			for (int i = 0; i < lineCount; i++) {
 
-			// 次へ進む案内
-			Novice::ScreenPrintf(800, 750, "PRESS SPACE TO START");
+				if (lines[i].isExist) {
+
+					Novice::DrawLine(
+						(int)lines[i].startX,
+						(int)lines[i].startY,
+						(int)lines[i].endX,
+						(int)lines[i].endY,
+						0x66CCFFFF
+					);
+				}
+			}
+
+			// 召喚の魔法陣の描画
+			drawMagicCircles();
+
+			// ==============================
+// チュートリアルの弾を描画
+// ==============================
+
+			for (int i = 0; i < kMaxBoxes; i++) {
+
+				if (beams[i].isShot) {
+
+					// 弾の軌跡
+					for (int j = 7; j >= 0; j--) {
+
+						int size = 3 + (7 - j);
+
+						float blurScale = (size * 2.0f) / 700.0f;
+
+						// 軌跡のぼかし
+						Novice::DrawSprite(
+							(int)(beams[i].trailX[j] - size),
+							(int)(beams[i].trailY[j] - size),
+							bokasiTexture,
+							blurScale,
+							blurScale,
+							0.0f,
+							0x33FFFFFF
+						);
+
+						// 軌跡の本体
+						Novice::DrawEllipse(
+							(int)beams[i].trailX[j],
+							(int)beams[i].trailY[j],
+							size,
+							size,
+							0.0f,
+							0x00FFFFFF,
+							kFillModeSolid
+						);
+					}
+
+					// 弾のぼかし
+					Novice::DrawSprite(
+						(int)(beams[i].x - 21.0f),
+						(int)(beams[i].y - 21.0f),
+						bokasiTexture,
+						0.06f,
+						0.06f,
+						0.0f,
+						0x33FFFFFF
+					);
+
+					// 弾の外側
+					Novice::DrawEllipse(
+						(int)beams[i].x,
+						(int)beams[i].y,
+						12,
+						12,
+						0.0f,
+						0x00FFFFFF,
+						kFillModeSolid
+					);
+
+					// 弾の中心
+					Novice::DrawEllipse(
+						(int)beams[i].x,
+						(int)beams[i].y,
+						6,
+						6,
+						0.0f,
+						WHITE,
+						kFillModeSolid
+					);
+				}
+			}
+
+			for (int i = 0; i < kMaxPlayerAfterImages; i++) {
+				if (!afterImages[i].isExist) continue;
+
+				float ratio = (float)afterImages[i].life / (float)kAfterImageLife;
+				if (ratio < 0.0f) ratio = 0.0f;
+				if (ratio > 1.0f) ratio = 1.0f;
+				unsigned int alpha = (unsigned int)(ratio * 100.0f);
+
+				// 外側のぼかし
+				Novice::DrawSprite((int)(afterImages[i].x - 63), (int)(afterImages[i].y - 63),
+					bokasiTexture, 0.18f, 0.18f, 0.0f, (alpha / 2) << 24 | 0x000033FF);
+				// 内側のぼかし
+				Novice::DrawSprite((int)(afterImages[i].x - 45), (int)(afterImages[i].y - 45),
+					bokasiTexture, 0.13f, 0.13f, 0.0f, alpha << 24 | 0x000066FF);
+				// 星の残像本体
+				Novice::DrawSprite((int)(afterImages[i].x - 32), (int)(afterImages[i].y - 32),
+					hosiTexture, 1.0f, 1.0f, 0.0f, alpha << 24 | 0x00FFFFFF);
+			}
+
+			// プレイヤーのぼかし
+			Novice::DrawSprite(
+				(int)(stagePlayerX - 52),
+				(int)(stagePlayerY - 50),
+				bokasiTexture,
+				0.15f,
+				0.15f,
+				0.0f,
+				0x330033FF
+			);
+
+			// プレイヤー本体
+			Novice::DrawSprite(
+				(int)(stagePlayerX - 32),
+				(int)(stagePlayerY - 32),
+				hosiTexture,
+				1.0f,
+				1.0f,
+				0.0f,
+				WHITE
+			);
+
+			Novice::ScreenPrintf(760, 600, "MOVE: UP    %s",
+				tutorialMoveUp ? "OK" : "NOT YET");
+
+			Novice::ScreenPrintf(760, 630, "MOVE: DOWN  %s",
+				tutorialMoveDown ? "OK" : "NOT YET");
+
+			Novice::ScreenPrintf(760, 660, "MOVE: LEFT  %s",
+				tutorialMoveLeft ? "OK" : "NOT YET");
+
+			Novice::ScreenPrintf(760, 690, "MOVE: RIGHT %s",
+				tutorialMoveRight ? "OK" : "NOT YET");
+
+			if (tutorialMoveComplete) {
+				Novice::ScreenPrintf(760, 740, "ALL CLEAR! PRESS SPACE");
+			} else {
+				Novice::ScreenPrintf(760, 740, "MOVE IN ALL 4 DIRECTIONS!");
+			}
+
+
+			if (tutorialStep == 1) {
+				Novice::DrawSpriteRect(
+					700, 
+					300,
+					dashControllerFrame * 200, 
+					0,
+					200,
+					200,
+					controllerTexture2,
+					0.5f,
+					2.0f,
+					0.0f, 
+					WHITE
+				);
+			} else{
+				// コントローラーのアニメーション描画
+				Novice::DrawSpriteRect(
+					700,                         // 描画するX座標
+					300,                         // 描画するY座標
+					controllerAnimationFrame * 200, // 切り出すX座標
+					0,                            // 切り出すY座標
+					200,                          // 切り出す幅
+					200,                          // 切り出す高さ
+					controllerTexture,
+					0.5,                         // 横の拡大率
+					2.0f,                         // 縦の拡大率
+					0.0f,
+					WHITE
+				);
+		}
+
+
+			// チュートリアルの説明
+			if (tutorialStep == 0) {
+
+				Novice::ScreenPrintf(850, 350, "TUTORIAL");
+				Novice::ScreenPrintf(760, 500, "MOVE UP / DOWN / LEFT / RIGHT");
+
+			} else if (tutorialStep == 1) {
+				
+				Novice::ScreenPrintf(850, 350, "DASH TUTORIAL");
+				Novice::ScreenPrintf(760, 500, "PRESS SPACE TO DASH");
+				Novice::ScreenPrintf(760, 550, "CONTROLLER: A BUTTON");
+
+			}
 
 			// フレーム終了
 			Novice::EndFrame();
@@ -5894,56 +6595,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
-		// 召喚の魔法陣の描画（だんだん大きくなって回りながら、最後に薄くなって消える）
-		for (int magicDrawIndex = 0; magicDrawIndex < kMaxMagicCircles; magicDrawIndex++) {
-
-			if (!magicCircles[magicDrawIndex].isExist) {
-				continue;
-			}
-
-			float magicAge = 1.0f - (float)magicCircles[magicDrawIndex].life / (float)kMagicCircleFrames;
-			float magicGrow = magicAge * 4.0f;
-			if (magicGrow > 1.0f) { magicGrow = 1.0f; }
-
-			float magicRadius = kMagicCircleRadius * magicGrow;
-			float magicFade = (float)magicCircles[magicDrawIndex].life / 15.0f;
-			if (magicFade > 1.0f) { magicFade = 1.0f; }
-
-			unsigned int magicAlpha = (unsigned int)(220.0f * magicFade);
-			unsigned int magicColor = 0x66DDFF00 | magicAlpha;
-			unsigned int magicFillColor = 0x66DDFF00 | (magicAlpha / 5);
-
-			int magicX = (int)magicCircles[magicDrawIndex].x;
-			int magicY = (int)magicCircles[magicDrawIndex].y;
-			float magicSpin = magicAge * 6.0f;
-
-			// うっすら光る床
-			Novice::DrawEllipse(magicX, magicY, (int)magicRadius, (int)magicRadius, 0.0f, magicFillColor, kFillModeSolid);
-
-			// 外側と内側の輪
-			Novice::DrawEllipse(magicX, magicY, (int)magicRadius, (int)magicRadius, 0.0f, magicColor, kFillModeWireFrame);
-			Novice::DrawEllipse(magicX, magicY, (int)(magicRadius * 0.85f), (int)(magicRadius * 0.85f), 0.0f, magicColor, kFillModeWireFrame);
-
-			// 回る六芒星（三角2つ）
-			for (int magicTriIndex = 0; magicTriIndex < 2; magicTriIndex++) {
-
-				float magicBaseAngle = magicSpin * (magicTriIndex == 0 ? 1.0f : -1.0f) + magicTriIndex * 3.14159265f / 3.0f;
-
-				for (int magicPointIndex = 0; magicPointIndex < 3; magicPointIndex++) {
-
-					float magicAngleA = magicBaseAngle + magicPointIndex * 3.14159265f * 2.0f / 3.0f;
-					float magicAngleB = magicBaseAngle + (magicPointIndex + 1) * 3.14159265f * 2.0f / 3.0f;
-
-					Novice::DrawLine(
-						magicX + (int)(cosf(magicAngleA) * magicRadius * 0.85f),
-						magicY + (int)(sinf(magicAngleA) * magicRadius * 0.85f),
-						magicX + (int)(cosf(magicAngleB) * magicRadius * 0.85f),
-						magicY + (int)(sinf(magicAngleB) * magicRadius * 0.85f),
-						magicColor
-					);
-				}
-			}
-		}
+		// 召喚の魔法陣の描画
+		drawMagicCircles();
 
 		// ひし形砲台の描画
 		for (int diamondDrawIndex = 0;
