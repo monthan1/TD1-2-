@@ -306,6 +306,17 @@ struct DamagePopup
 	int isExist;
 };
 
+// 極太レーザーの溜めで、消費された仲間が粒子になって集まっていく
+struct MegaGatherParticle
+{
+	float startX;
+	float startY;
+	float swirl;       // 渦を巻くときの曲がり具合（正負で向きが変わる）
+	int timer;         // 負の間は出発前（仲間の場所で待つ）
+	int duration;      // 集まりきるまでのフレーム数
+	int isExist;
+};
+
 // 残像の共通描画処理
 void DrawAfterImage(float x, float y, float radius, int life, int maxLife, unsigned int baseColor)
 {
@@ -1229,6 +1240,61 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	const int kMegaFireFrames = 300;             // レーザーを出している長さ（5秒）
 	const float kMegaLaserHalfWidth = 110.0f;    // レーザーの太さの半分（超極太）
 	const float kMegaLaserLength = 2600.0f;      // レーザーの長さ（画面の外まで届く）
+	const int kMaxMegaGather = 160;              // 集まる粒子の最大数
+	const int kMegaGatherPerAlly = 4;            // 仲間1体について飛ぶ粒子の数（仲間本体のまわりを飾る）
+	MegaGatherParticle megaGather[kMaxMegaGather] = {};
+
+	// 消費された仲間そのものが、四角の真ん中へ飛んでいく（同じ構造体を使う）
+	const int kMaxMegaGatherAllies = 16;
+	MegaGatherParticle megaGatherAllies[kMaxMegaGatherAllies] = {};
+
+	// 粒子の位置（t=0:仲間のいた場所 → t=1:四角の真ん中。だんだん加速しながら、渦を巻いて集まる）
+	auto megaGatherPosition = [&](const MegaGatherParticle& particle, float t, float* outX, float* outY) {
+
+		if (t < 0.0f) {
+			t = 0.0f;
+		}
+
+		float moveRate = t * t;
+		float toCenterX = megaLaserX - particle.startX;
+		float toCenterY = megaLaserY - particle.startY;
+		float swirlRate = sinf(t * 3.1415926f) * particle.swirl * 0.25f;
+
+		*outX = particle.startX + toCenterX * moveRate - toCenterY * swirlRate;
+		*outY = particle.startY + toCenterY * moveRate + toCenterX * swirlRate;
+		};
+
+	// 仲間本体の位置（四角の真ん中のまわりを、全員が同じ半径・同じ速さ・同じ向きで、均等に並んだまま回りながら、だんだん近づいて吸い込まれる）
+	const float kMegaGatherTurns = 1.25f;        // 着くまでに回る回数
+	const float kMegaGatherOrbitRadius = 220.0f; // 回る円の半径（全員同じ）
+	auto megaGatherAllyPosition = [&](const MegaGatherParticle& ally, float t, float* outX, float* outY) {
+
+		if (t < 0.0f) {
+			t = 0.0f;
+		}
+
+		float fromCenterX = ally.startX - megaLaserX;
+		float fromCenterY = ally.startY - megaLaserY;
+		float startDistance = sqrtf(fromCenterX * fromCenterX + fromCenterY * fromCenterY);
+		float startAngle = atan2f(fromCenterY, fromCenterX);
+
+		// 最初の25%で、出発の場所から円の上の持ち場へなめらかに移る（急にワープしない）
+		float widenRate = t / 0.25f;
+
+		if (widenRate > 1.0f) {
+			widenRate = 1.0f;
+		}
+
+		widenRate = widenRate * widenRate * (3.0f - 2.0f * widenRate);
+
+		// ally.swirl は「出発の角度から、円の上の持ち場までの角度のずれ」。これを足すと、全員が均等な角度間隔で並ぶ
+		float angle = startAngle + ally.swirl * widenRate + 6.2831853f * kMegaGatherTurns * t;
+		float radius = (startDistance + (kMegaGatherOrbitRadius - startDistance) * widenRate) * (1.0f - t * t);
+
+		*outX = megaLaserX + cosf(angle) * radius;
+		*outY = megaLaserY + sinf(angle) * radius;
+		};
+
 	const int kMegaLaserDamage = 3;              // 1フレームあたりのダメージ（300フレームで最大900）
 
 	// プレイヤーのHP（ボスの攻撃に当たるとへる）
@@ -1293,11 +1359,172 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	float backgroundScrollY = 0.0f;
 	const float kBackgroundScrollSpeed = 2.0f;
 
+	// 第3形態の背景（入るとき：猛スピードで流れて真っ黒 → 薄暗い赤 → 目が開いて、ずっとプレイヤーを見ている）
+	int bg3Timer = 0;                              // 第3形態に入ってからのフレーム数（第3形態じゃないときは0）
+	float bg3EyeTargetX = 0.0f;                    // 目が見る先（プレイヤーの場所を、なめらかに追いかける）
+	float bg3EyeTargetY = 0.0f;
+	const int kBg3FastFrames = 90;                 // 背景がどんどん速く流れる長さ
+	const float kBg3MaxScrollSpeed = 110.0f;      // いちばん速いときに、1フレームで流れる量
+	const int kBg3BlackFrames = 80;                // ここまでに真っ黒になる
+	const int kBg3LightenStart = 120;             // 真っ黒から、少し明るくなり始める（星がうっすら見える）
+	const int kBg3LightenFrames = 60;              // 少し明るくなるまでの長さ
+	const int kBg3EyeStart = 200;                  // 目が開き始める
+	const int kBg3EyeOpenFrames = 50;              // 目が開ききるまでの長さ
+	const float kBg3BigEyeX = 960.0f;              // 真ん中の大きな目の場所
+	const float kBg3BigEyeY = 560.0f;
+
 	// 背景を描画する（画像2枚を縦に並べて、下に動かしながらループさせる）
 	auto drawBackground = [&]() {
 		int bgY = (int)backgroundScrollY;
 		Novice::DrawSprite(0, bgY, backgroundTexture, 1.0f, 1.0f, 0.0f, 0xFFFFFFFF);
 		Novice::DrawSprite(0, bgY - 1180, backgroundTexture, 1.0f, 1.0f, 0.0f, 0xFFFFFFFF);
+		};
+
+	// ボス戦の背景を描く（第3形態は、星空 → 真っ黒 → 薄暗い赤 → 目、と変わる）
+	auto drawBossBackground = [&]() {
+
+		drawBackground();
+
+		if (bg3Timer <= 0) {
+			return;
+		}
+
+		auto bgColor = [](int r, int g, int b, int a) -> unsigned int {
+			return ((unsigned int)r << 24) | ((unsigned int)g << 16) | ((unsigned int)b << 8) | (unsigned int)a;
+			};
+
+		// 暗くする幕（最初は真っ黒になって、そのあと少しだけ明るくなる。赤くはしない）
+		int veilA = 255;
+
+		if (bg3Timer < kBg3BlackFrames) {
+			veilA = 255 * bg3Timer / kBg3BlackFrames;
+		}
+		else if (bg3Timer >= kBg3LightenStart) {
+
+			float lightenRate = (float)(bg3Timer - kBg3LightenStart) / (float)kBg3LightenFrames;
+
+			if (lightenRate > 1.0f) {
+				lightenRate = 1.0f;
+			}
+
+			veilA = 255 - (int)(40.0f * lightenRate);
+		}
+
+		Novice::DrawBox(0, 0, 1920, 1180, 0.0f, bgColor(0, 0, 0, veilA), kFillModeSolid);
+
+		// 目（真ん中に大きな目。ゆっくり開いて、ときどきまばたきする。黒目はいつもプレイヤーを見ている）
+		if (bg3Timer >= kBg3EyeStart) {
+
+			// 真ん中の大きな目（だんだん開く。ときどきまばたきする。黒目はプレイヤーのほうを向く）
+			{
+				float bigEyeOpen = (float)(bg3Timer - kBg3EyeStart) / (float)kBg3EyeOpenFrames;
+
+				if (bigEyeOpen > 1.0f) {
+					bigEyeOpen = 1.0f;
+				}
+
+				// ゆっくり開き始めて、ゆっくり開ききる
+				bigEyeOpen = bigEyeOpen * bigEyeOpen * (3.0f - 2.0f * bigEyeOpen);
+
+				// まばたき（開ききったあと、さっと閉じて、さっと開く）
+				int bigBlinkTime = (bg3Timer - kBg3EyeStart) % 280;
+
+				if (bg3Timer - kBg3EyeStart > kBg3EyeOpenFrames && bigBlinkTime >= 266) {
+					float bigBlinkRate = (float)(bigBlinkTime - 266) / 14.0f;
+					bigEyeOpen *= fabsf(1.0f - 2.0f * bigBlinkRate);
+				}
+
+				const float kBigEyeStrength = 0.35f;   // 目の濃さ（1.0 = くっきり。小さいほど薄く、背景に溶け込む）
+
+				// 黒い背景に目の色をまぜて、薄くする
+				auto bigEyeMix = [&](int r, int g, int b) -> unsigned int {
+					int mixR = (int)((float)r * kBigEyeStrength);
+					int mixG = (int)((float)g * kBigEyeStrength);
+					int mixB = (int)((float)b * kBigEyeStrength);
+					return bgColor(mixR, mixG, mixB, 255);
+					};
+
+				const float kBigEyeHalfWidth = 430.0f;
+				const float kBigEyeHalfHeight = 230.0f;
+				const int kBigEyeColumnWidth = 5;
+				const float kBigIrisRadius = 125.0f;
+
+				// 黒目は、プレイヤーのいるほうへずれる
+				float bigLookX = (bg3EyeTargetX - kBg3BigEyeX) * 0.30f;
+				float bigLookY = (bg3EyeTargetY - kBg3BigEyeY) * 0.22f;
+
+				if (bigLookX < -170.0f) bigLookX = -170.0f;
+				if (bigLookX > 170.0f) bigLookX = 170.0f;
+				if (bigLookY < -70.0f) bigLookY = -70.0f;
+				if (bigLookY > 70.0f) bigLookY = 70.0f;
+
+				float bigIrisX = kBg3BigEyeX + bigLookX;
+				float bigIrisY = kBg3BigEyeY + bigLookY;
+
+
+				// 丸（黒目など）を、まぶたの形でカットしながら、縦の細い帯で描く
+				auto drawBigEyeSlice = [&](float worldX, float lidTop, float lidBottom, float sliceRadiusX, float sliceRadiusY, unsigned int sliceColor, int columnX) {
+
+					float sliceDx = (worldX - bigIrisX) / sliceRadiusX;
+
+					if (sliceDx <= -1.0f || sliceDx >= 1.0f) {
+						return;
+					}
+
+					float sliceHalf = sliceRadiusY * sqrtf(1.0f - sliceDx * sliceDx);
+					float sliceTop = bigIrisY - sliceHalf;
+					float sliceBottom = bigIrisY + sliceHalf;
+
+					if (sliceTop < lidTop) {
+						sliceTop = lidTop;
+					}
+
+					if (sliceBottom > lidBottom) {
+						sliceBottom = lidBottom;
+					}
+
+					if (sliceBottom > sliceTop) {
+						Novice::DrawBox(columnX, (int)sliceTop, kBigEyeColumnWidth, (int)(sliceBottom - sliceTop) + 1, 0.0f, sliceColor, kFillModeSolid);
+					}
+					};
+
+				for (int bigColumn = -(int)kBigEyeHalfWidth; bigColumn < (int)kBigEyeHalfWidth; bigColumn += kBigEyeColumnWidth) {
+
+					float bigColumnOffset = (float)bigColumn + (float)kBigEyeColumnWidth * 0.5f;
+					float bigU = bigColumnOffset / kBigEyeHalfWidth;
+					float bigShape = powf(1.0f - bigU * bigU, 0.75f);
+
+					// まぶた（上は少し高く、下は少し低い）
+					float bigLidTop = kBg3BigEyeY - kBigEyeHalfHeight * 1.05f * bigShape * bigEyeOpen;
+					float bigLidBottom = kBg3BigEyeY + kBigEyeHalfHeight * 0.85f * bigShape * bigEyeOpen;
+
+					if (bigLidBottom - bigLidTop < 1.0f) {
+						continue;
+					}
+
+					int bigColumnX = (int)(kBg3BigEyeX + (float)bigColumn);
+					float bigWorldX = kBg3BigEyeX + bigColumnOffset;
+
+					// 白目（端ほど暗く赤くなる）
+					float bigEdge = bigU * bigU;
+					int bigScleraR = 175 - (int)(70.0f * bigEdge);
+					int bigScleraG = 150 - (int)(95.0f * bigEdge);
+					int bigScleraB = 135 - (int)(95.0f * bigEdge);
+
+					Novice::DrawBox(bigColumnX, (int)bigLidTop, kBigEyeColumnWidth, (int)(bigLidBottom - bigLidTop) + 1, 0.0f, bigEyeMix(bigScleraR, bigScleraG, bigScleraB), kFillModeSolid);
+
+					// 黒目（外側 → 中 → 内側の3重）と、縦に細い瞳
+					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius, kBigIrisRadius, bigEyeMix(140, 18, 8), bigColumnX);
+					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius * 0.8f, kBigIrisRadius * 0.8f, bigEyeMix(192, 42, 16), bigColumnX);
+					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius * 0.5f, kBigIrisRadius * 0.5f, bigEyeMix(255, 90, 30), bigColumnX);
+					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, 18.0f, kBigIrisRadius * 0.92f, bigEyeMix(5, 0, 0), bigColumnX);
+
+					// まぶたのふち
+					Novice::DrawBox(bigColumnX, (int)bigLidTop - 3, kBigEyeColumnWidth, 6, 0.0f, bigEyeMix(20, 0, 0), kFillModeSolid);
+					Novice::DrawBox(bigColumnX, (int)bigLidBottom - 3, kBigEyeColumnWidth, 6, 0.0f, bigEyeMix(20, 0, 0), kFillModeSolid);
+				}
+			}
+		}
 		};
 	int scene = kSceneTitle;
 
@@ -1660,11 +1887,108 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				}
 			}
 
+			// 仲間本体が、四角の真ん中へ集まっていく
+			for (int gatherAllyIndex = 0; gatherAllyIndex < kMaxMegaGatherAllies; gatherAllyIndex++) {
+
+				if (!megaGatherAllies[gatherAllyIndex].isExist) {
+
+					megaGatherAllies[gatherAllyIndex].startX = stageEnemies[triUseIndex].x;
+					megaGatherAllies[gatherAllyIndex].startY = stageEnemies[triUseIndex].y;
+					megaGatherAllies[gatherAllyIndex].swirl = 0.0f;   // 回るときの持ち場の角度（下で、全員ぶんをそろえて決める）
+					megaGatherAllies[gatherAllyIndex].timer = 0;
+					megaGatherAllies[gatherAllyIndex].duration = 75;   // 全員同じ長さ（溜めの90フレームの中で着く）
+					megaGatherAllies[gatherAllyIndex].isExist = 1;
+
+					break;
+				}
+			}
+
+			// 仲間のまわりから、光の粒も一緒に集まっていく
+			for (int gatherSpawnCount = 0; gatherSpawnCount < kMegaGatherPerAlly; gatherSpawnCount++) {
+
+				for (int gatherSpawnIndex = 0; gatherSpawnIndex < kMaxMegaGather; gatherSpawnIndex++) {
+
+					if (!megaGather[gatherSpawnIndex].isExist) {
+
+						megaGather[gatherSpawnIndex].startX = stageEnemies[triUseIndex].x + (float)(rand() % 41 - 20);
+						megaGather[gatherSpawnIndex].startY = stageEnemies[triUseIndex].y + (float)(rand() % 41 - 20);
+						megaGather[gatherSpawnIndex].swirl = (float)(rand() % 201 - 100) / 100.0f;
+						megaGather[gatherSpawnIndex].timer = -(rand() % 13);
+						megaGather[gatherSpawnIndex].duration = 45 + rand() % 30;   // 溜め（90フレーム）の中で集まりきる
+						megaGather[gatherSpawnIndex].isExist = 1;
+
+						break;
+					}
+				}
+			}
+
 			stageEnemies[triUseIndex].isSummonedAlly = 0;
 			stageEnemies[triUseIndex].isAlly = 0;
 			stageEnemies[triUseIndex].isExist = 0;
 
 			consumed++;
+		}
+
+		// 回るときの持ち場を、円の上に均等（360度÷人数）に割り当てる。今いる角度の順にしておくと、交差しにくい
+		int gatherTotal = 0;
+
+		for (int gatherCountIndex = 0; gatherCountIndex < kMaxMegaGatherAllies; gatherCountIndex++) {
+			if (megaGatherAllies[gatherCountIndex].isExist) {
+				gatherTotal++;
+			}
+		}
+
+		// 持ち場の基準は、いちばん小さい角度にいる仲間の出発角
+		float gatherBaseAngle = 3.1415926f;
+
+		for (int gatherBaseIndex = 0; gatherBaseIndex < kMaxMegaGatherAllies; gatherBaseIndex++) {
+
+			if (!megaGatherAllies[gatherBaseIndex].isExist) {
+				continue;
+			}
+
+			float baseCandidate = atan2f(megaGatherAllies[gatherBaseIndex].startY - megaLaserY, megaGatherAllies[gatherBaseIndex].startX - megaLaserX);
+
+			if (baseCandidate < gatherBaseAngle) {
+				gatherBaseAngle = baseCandidate;
+			}
+		}
+
+		for (int gatherSlotIndex = 0; gatherSlotIndex < kMaxMegaGatherAllies; gatherSlotIndex++) {
+
+			if (!megaGatherAllies[gatherSlotIndex].isExist) {
+				continue;
+			}
+
+			float slotAngle = atan2f(megaGatherAllies[gatherSlotIndex].startY - megaLaserY, megaGatherAllies[gatherSlotIndex].startX - megaLaserX);
+			int slotRank = 0;
+
+			for (int gatherOtherIndex = 0; gatherOtherIndex < kMaxMegaGatherAllies; gatherOtherIndex++) {
+
+				if (gatherOtherIndex == gatherSlotIndex || !megaGatherAllies[gatherOtherIndex].isExist) {
+					continue;
+				}
+
+				float otherAngle = atan2f(megaGatherAllies[gatherOtherIndex].startY - megaLaserY, megaGatherAllies[gatherOtherIndex].startX - megaLaserX);
+
+				if (otherAngle < slotAngle || (otherAngle == slotAngle && gatherOtherIndex < gatherSlotIndex)) {
+					slotRank++;
+				}
+			}
+
+			// 持ち場の角度（基準から 360度÷人数 ずつ均等）までの、今の角度からのずれ（-180〜180度にそろえる）
+			float gatherTargetAngle = gatherBaseAngle + 6.2831853f * (float)slotRank / (float)gatherTotal;
+			float gatherAngleGap = gatherTargetAngle - slotAngle;
+
+			while (gatherAngleGap > 3.1415926f) {
+				gatherAngleGap -= 6.2831853f;
+			}
+
+			while (gatherAngleGap < -3.1415926f) {
+				gatherAngleGap += 6.2831853f;
+			}
+
+			megaGatherAllies[gatherSlotIndex].swirl = gatherAngleGap;
 		}
 		};
 
@@ -1673,6 +1997,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		// ボス本体
 		bossPhase = phase;
+		bg3Timer = 0;
 		bossShieldMax = (phase == 1) ? kBossShieldMax : (phase == 2) ? kBossShieldMax2 : kBossShieldMax3;
 		bossShield = bossShieldMax;
 		bossBarrier = (phase == 3) ? kBossBarrierMax : 0;
@@ -1735,6 +2060,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// 溜め技
 		megaLaserState = 0;
 		megaLaserTimer = 0;
+
+		for (int megaGatherResetIndex = 0; megaGatherResetIndex < kMaxMegaGather; megaGatherResetIndex++) {
+			megaGather[megaGatherResetIndex].isExist = 0;
+		}
+
+		for (int megaGatherAllyResetIndex = 0; megaGatherAllyResetIndex < kMaxMegaGatherAllies; megaGatherAllyResetIndex++) {
+			megaGatherAllies[megaGatherAllyResetIndex].isExist = 0;
+		}
 
 		// プレイヤーのHPとスタミナ
 		playerHp = kPlayerMaxHp;
@@ -1994,9 +2327,36 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		}
 
 		// 背景スクロール更新（1180まで進んだら0に戻してループ）
-		backgroundScrollY += kBackgroundScrollSpeed;
+		// 第3形態に入ってからの時間を数える（第3形態じゃなくなったら0に戻る）
+		if (scene == kSceneBoss && bossPhase == 3) {
+			bg3Timer++;
+		}
+		else {
+			bg3Timer = 0;
+		}
+
+		float backgroundScrollSpeed = kBackgroundScrollSpeed;
+
+		// 第3形態に入った直後は、背景がどんどん速く流れる
+		if (bg3Timer > 0 && bg3Timer <= kBg3FastFrames) {
+			float fastRate = (float)bg3Timer / (float)kBg3FastFrames;
+			backgroundScrollSpeed += fastRate * fastRate * kBg3MaxScrollSpeed;
+		}
+
+		backgroundScrollY += backgroundScrollSpeed;
 		if (backgroundScrollY >= 1180.0f) {
 			backgroundScrollY -= 1180.0f;
+		}
+
+		// 背景の目は、いつもプレイヤーのほうを見る（見る先がプレイヤーをなめらかに追いかける）
+		if (bg3Timer == 1) {
+			bg3EyeTargetX = playerX;
+			bg3EyeTargetY = playerY;
+		}
+
+		if (bg3Timer > 0) {
+			bg3EyeTargetX += (playerX - bg3EyeTargetX) * 0.15f;
+			bg3EyeTargetY += (playerY - bg3EyeTargetY) * 0.15f;
 		}
 
 		// キー入力を受け取る
@@ -4783,6 +5143,53 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
+		// --- 仲間が粒になって集まる動き ---
+		for (int megaGatherUpdateIndex = 0; megaGatherUpdateIndex < kMaxMegaGather; megaGatherUpdateIndex++) {
+
+			if (!megaGather[megaGatherUpdateIndex].isExist) {
+				continue;
+			}
+
+			megaGather[megaGatherUpdateIndex].timer++;
+
+			if (megaGather[megaGatherUpdateIndex].timer >= megaGather[megaGatherUpdateIndex].duration) {
+				megaGather[megaGatherUpdateIndex].isExist = 0;
+			}
+		}
+
+		// --- 仲間本体が集まる動き（着いたら消えて、小さな火花が散る） ---
+		for (int megaGatherAllyUpdateIndex = 0; megaGatherAllyUpdateIndex < kMaxMegaGatherAllies; megaGatherAllyUpdateIndex++) {
+
+			if (!megaGatherAllies[megaGatherAllyUpdateIndex].isExist) {
+				continue;
+			}
+
+			megaGatherAllies[megaGatherAllyUpdateIndex].timer++;
+
+			if (megaGatherAllies[megaGatherAllyUpdateIndex].timer >= megaGatherAllies[megaGatherAllyUpdateIndex].duration) {
+
+				megaGatherAllies[megaGatherAllyUpdateIndex].isExist = 0;
+
+				for (int arriveSparkCount = 0; arriveSparkCount < 3; arriveSparkCount++) {
+
+					for (int arriveSparkIndex = 0; arriveSparkIndex < kMaxSparks; arriveSparkIndex++) {
+
+						if (!sparks[arriveSparkIndex].isExist) {
+
+							sparks[arriveSparkIndex].x = megaLaserX;
+							sparks[arriveSparkIndex].y = megaLaserY;
+							sparks[arriveSparkIndex].velocityX = static_cast<float>(rand() % 100 - 50) / 10.0f;
+							sparks[arriveSparkIndex].velocityY = static_cast<float>(rand() % 100 - 50) / 10.0f;
+							sparks[arriveSparkIndex].life = 20;
+							sparks[arriveSparkIndex].isExist = 1;
+
+							break;
+						}
+					}
+				}
+			}
+		}
+
 		// --- 溜め技（超極太レーザー）の処理 ---
 		if (megaLaserState != 0) {
 
@@ -5455,7 +5862,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		///
 
 		// 背景
-		drawBackground();
+		drawBossBackground();
 
 		// ダッシュ予測ガイド線
 		if (!isAttacking && dashCount < kMaxDashes) {
@@ -6076,6 +6483,85 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			Novice::DrawEllipse((int)bossX + screenShakeX, (int)bossY + screenShakeY, (int)chargeOrb, (int)chargeOrb, 0.0f, 0xFF0000AA, kFillModeSolid);
 			Novice::DrawEllipse((int)bossX + screenShakeX, (int)bossY + screenShakeY, (int)(chargeOrb * 0.5f), (int)(chargeOrb * 0.5f), 0.0f, 0xFFCCCCFF, kFillModeSolid);
 			};
+
+		// 消費された仲間が、四角の真ん中へ飛んでいく（近づくほど小さくなって、最後は薄れて消える）
+		for (int megaGatherAllyDrawIndex = 0; megaGatherAllyDrawIndex < kMaxMegaGatherAllies; megaGatherAllyDrawIndex++) {
+
+			if (!megaGatherAllies[megaGatherAllyDrawIndex].isExist) {
+				continue;
+			}
+
+			float allyGatherT = (float)megaGatherAllies[megaGatherAllyDrawIndex].timer / (float)megaGatherAllies[megaGatherAllyDrawIndex].duration;
+
+			if (allyGatherT < 0.0f) {
+				allyGatherT = 0.0f;
+			}
+
+			float allyGatherX = 0.0f;
+			float allyGatherY = 0.0f;
+			megaGatherAllyPosition(megaGatherAllies[megaGatherAllyDrawIndex], allyGatherT, &allyGatherX, &allyGatherY);
+
+			float allyGatherScale = 1.2f * (1.0f - 0.65f * allyGatherT);
+			unsigned int allyGatherAlpha = 255;
+
+			if (allyGatherT > 0.8f) {
+				allyGatherAlpha = (unsigned int)(255.0f * (1.0f - allyGatherT) / 0.2f);
+			}
+
+			Novice::DrawSprite(
+				(int)(allyGatherX - 32.0f * allyGatherScale) + screenShakeX,
+				(int)(allyGatherY - 32.0f * allyGatherScale) + screenShakeY,
+				allyTexture,
+				allyGatherScale,
+				allyGatherScale,
+				0.0f,
+				0xFFFFFF00 | allyGatherAlpha
+			);
+		}
+
+		// 仲間のまわりの光の粒も、四角の真ん中へ集まっていく（尾を引きながら、近づくほど明るく）
+		for (int megaGatherDrawIndex = 0; megaGatherDrawIndex < kMaxMegaGather; megaGatherDrawIndex++) {
+
+			if (!megaGather[megaGatherDrawIndex].isExist) {
+				continue;
+			}
+
+			float gatherT = (float)megaGather[megaGatherDrawIndex].timer / (float)megaGather[megaGatherDrawIndex].duration;
+
+			if (gatherT < 0.0f) {
+				gatherT = 0.0f;
+			}
+
+			// 尾（後ろの位置ほど小さく、薄く）
+			for (int gatherTrailIndex = 3; gatherTrailIndex >= 1; gatherTrailIndex--) {
+
+				float trailX = 0.0f;
+				float trailY = 0.0f;
+				megaGatherPosition(megaGather[megaGatherDrawIndex], gatherT - 0.035f * (float)gatherTrailIndex, &trailX, &trailY);
+
+				unsigned int trailAlpha = (unsigned int)((float)(110 - gatherTrailIndex * 28) * (0.4f + gatherT * 0.6f));
+
+				Novice::DrawEllipse(
+					(int)trailX + screenShakeX,
+					(int)trailY + screenShakeY,
+					4 - gatherTrailIndex / 2,
+					4 - gatherTrailIndex / 2,
+					0.0f,
+					0x66CCFF00 | trailAlpha,
+					kFillModeSolid
+				);
+			}
+
+			float gatherX = 0.0f;
+			float gatherY = 0.0f;
+			megaGatherPosition(megaGather[megaGatherDrawIndex], gatherT, &gatherX, &gatherY);
+
+			unsigned int gatherAlpha = (unsigned int)(120.0f + 135.0f * gatherT);
+			int gatherSize = 5 - (int)(gatherT * 2.0f);
+
+			Novice::DrawEllipse((int)gatherX + screenShakeX, (int)gatherY + screenShakeY, gatherSize, gatherSize, 0.0f, 0x66CCFF00 | gatherAlpha, kFillModeSolid);
+			Novice::DrawEllipse((int)gatherX + screenShakeX, (int)gatherY + screenShakeY, gatherSize / 2 + 1, gatherSize / 2 + 1, 0.0f, 0xFFFFFF00 | gatherAlpha, kFillModeSolid);
+		}
 
 		// 溜め技（超極太レーザー）の描画
 		if (megaLaserState == 1) {
