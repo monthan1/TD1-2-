@@ -585,6 +585,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int bossLaserEffectTexture = Novice::LoadTexture("./Resources/bossreza.png");
 
+	int bossSummonTexture = Novice::LoadTexture("./Resources/syoukan.png");
+
 	int bossIdleAnimationTimer = 0;
 	int bossIdleAnimationFrame = 0;
 
@@ -8498,7 +8500,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				Novice::DrawSpriteRect(
 					(int)(bossX - 64) + screenShakeX,
-					(int)(bossY - 64) + screenShakeY,
+					(int)(bossY - 113) + screenShakeY,
 					bossIdleAnimationFrame * 128,
 					0,
 					128,
@@ -8514,8 +8516,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			else if (bossSpeedX > 0.0f) {
 
 				Novice::DrawSprite(
-					(int)(bossX - 64) + screenShakeX,
-					(int)(bossY - 64) + screenShakeY,
+					(int)(bossX - 113) + screenShakeX,
+					(int)(bossY - 113) + screenShakeY,
 					bossRightTexture,
 					2.0f,
 					2.0f,
@@ -8527,8 +8529,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			else {
 
 				Novice::DrawSprite(
-					(int)(bossX - 64) + screenShakeX,
-					(int)(bossY - 64) + screenShakeY,
+					(int)(bossX - 113) + screenShakeX,
+					(int)(bossY - 113) + screenShakeY,
 					bossLeftTexture,
 					2.0f,
 					2.0f,
@@ -8536,6 +8538,28 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					WHITE
 				);
 			}
+		}
+
+		// 第2形態の召喚中
+		else if (bossPhase == 2 && bossState == 5) {
+
+			const int kSummonFrameNum = 3;
+
+			// 召喚の経過フレーム(bossAttackTimer は100から減っていく)
+			int summonElapsed = 100 - bossAttackTimer;
+
+			// 8フレームごとにコマを切り替える
+			int summonFrame = (summonElapsed / 8) % kSummonFrameNum;
+
+			Novice::DrawSpriteRect(
+				(int)bossX - 113 + screenShakeX,
+				(int)bossY - 113 + screenShakeY,
+				summonFrame * 128, 0,
+				128, 128,
+				bossSummonTexture,
+				0.6f, 2.0f,
+				0.0f, WHITE
+			);
 		}
 
 		// それ以外は従来の四角形
@@ -8565,6 +8589,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				kFillModeSolid
 			);
 		}
+
+
 
 		// 第2形態の十字レーザー中のエフェクト
 		if (bossPhase == 2 && bossState == 7) {
