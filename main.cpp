@@ -553,7 +553,15 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	// チュートリアル用コントローラー画像
 	int controllerTexture = Novice::LoadTexture("./Resources/tyu1.png");
+	int controllerTexture1 = Novice::LoadTexture("./Resources/tyu2.png");
 	int controllerTexture2 = Novice::LoadTexture("./Resources/tyu3.png");
+
+	//チュートリアル文字
+	int moji1 = Novice::LoadTexture("./Resources/tyumoji1.png");
+	int moji2 = Novice::LoadTexture("./Resources/tyumoji2.png");
+	int moji22 = Novice::LoadTexture("./Resources/tyumoji22.png");
+	int moji3 = Novice::LoadTexture("./Resources/tyumoji3.png");
+	int moji4 = Novice::LoadTexture("./Resources/tyumoji4.png");
 
 	// ダメージの数字の画像（0〜9）
 	int count0Texture = Novice::LoadTexture("./Resources/count0.png");
@@ -592,6 +600,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int controllerAnimationTimer = 0;
 	int controllerAnimationFrame = 0;
 
+	// 弾切り替え用コントローラーアニメーション
+	int switchControllerTimer = 0;
+	int switchControllerFrame = 0;
+
 	// チュートリアル移動達成フラグ
 	int tutorialMoveUp = 0;
 	int tutorialMoveDown = 0;
@@ -599,6 +611,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int tutorialMoveRight = 0;
 
 	int tutorialDashComplete = 0;
+
+	// チュートリアルで仲間を獲得したか
+	int tutorialAllyAcquired = 0;
 
 	// チュートリアルの進行段階
 // 0 = 移動練習
@@ -2626,7 +2641,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				tutorialMoveY * tutorialMoveY
 			);
 
-			if (tutorialMoveLength > 0.0f) {
+			if (tutorialMoveLength > 0.0f &&
+				tutorialStep < 3) {
 
 				// プレイヤーの向きを記録
 				tutorialAngle = atan2f(tutorialMoveY, tutorialMoveX);
@@ -2634,6 +2650,33 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if (tutorialDashTimer <= 0 && tutorialDashStunTimer <= 0) {
 					stagePlayerX += tutorialMoveX / tutorialMoveLength * kStageSpeed;
 					stagePlayerY += tutorialMoveY / tutorialMoveLength * kStageSpeed;
+				}
+			}
+
+			// ==============================
+// 弾の切り替え練習
+// ==============================
+
+			if (tutorialStep == 2) {
+
+				// Xボタンで弾を切り替える
+				if (Controller::IsPressed(kPadButton12)) {
+
+					attackType = (attackType == 1) ? 2 : 1;
+
+					// 切り替え成功
+					tutorialStep = 3;
+				}
+
+				// キーボード操作
+				if (keys[DIK_1] && !preKeys[DIK_1]) {
+					attackType = 1;
+					tutorialStep = 3;
+				}
+
+				if (keys[DIK_2] && !preKeys[DIK_2]) {
+					attackType = 2;
+					tutorialStep = 3;
 				}
 			}
 
@@ -2826,7 +2869,27 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 								}
 							}
 
-							// 次の練習へ
+							// 四角形が完成したら、仲間を1体獲得する
+							if (!tutorialAllyAcquired) {
+								for (int allySpawnIndex = 0; allySpawnIndex < kMaxStageEnemies; allySpawnIndex++) {
+									if (stageEnemies[allySpawnIndex].isExist && !stageEnemies[allySpawnIndex].isAlly) {
+										stageEnemies[allySpawnIndex].x = tutorialSquareCenterX;
+										stageEnemies[allySpawnIndex].y = tutorialSquareCenterY;
+										stageEnemies[allySpawnIndex].velocityX = 0.0f;
+										stageEnemies[allySpawnIndex].velocityY = 0.0f;
+										stageEnemies[allySpawnIndex].wanderTimer = 0;
+										stageEnemies[allySpawnIndex].flash = 30;
+										stageEnemies[allySpawnIndex].shootTimer = 0;
+										stageEnemies[allySpawnIndex].isAlly = 1;
+										stageEnemies[allySpawnIndex].isExist = 1;
+										stageEnemies[allySpawnIndex].isSummonedAlly = 0;
+										tutorialAllyAcquired = 1;
+										break;
+									}
+								}
+							}
+
+							// 次の練習へ（仲間の獲得と同時に弾切り替えへ進む）
 							tutorialStep = 2;
 
 						} else {
@@ -2844,6 +2907,46 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (stagePlayerX > 1920.0f - playerRadius) stagePlayerX = 1920.0f - playerRadius;
 			if (stagePlayerY < playerRadius) stagePlayerY = playerRadius;
 			if (stagePlayerY > 1180.0f - playerRadius) stagePlayerY = 1180.0f - playerRadius;
+
+			// 獲得した仲間をプレイヤーの後ろについてこさせる
+			if (tutorialAllyAcquired) {
+
+				// プレイヤーが向いている方向の反対を「後ろ」にする
+				behindDirX = -cosf(tutorialAngle);
+				behindDirY = -sinf(tutorialAngle);
+				followTimer++;
+
+				int tutorialAllyTotal = 0;
+				for (int allyCountIndex = 0; allyCountIndex < kMaxStageEnemies; allyCountIndex++) {
+					if (stageEnemies[allyCountIndex].isExist && stageEnemies[allyCountIndex].isAlly) {
+						tutorialAllyTotal++;
+					}
+				}
+
+				int tutorialAllyIndex = 0;
+				for (int allyUpdateIndex = 0; allyUpdateIndex < kMaxStageEnemies; allyUpdateIndex++) {
+					if (!stageEnemies[allyUpdateIndex].isExist || !stageEnemies[allyUpdateIndex].isAlly) {
+						continue;
+					}
+
+					float allySlotX = 0.0f;
+					float allySlotY = 0.0f;
+					getAllySlot(tutorialAllyIndex, tutorialAllyTotal, stagePlayerX, stagePlayerY, allySlotX, allySlotY);
+
+					float allyFollowX = (allySlotX - stageEnemies[allyUpdateIndex].x) * 0.12f;
+					float allyFollowY = (allySlotY - stageEnemies[allyUpdateIndex].y) * 0.12f;
+					float allyFollowLength = sqrtf(allyFollowX * allyFollowX + allyFollowY * allyFollowY);
+
+					if (allyFollowLength > 16.0f) {
+						allyFollowX = allyFollowX / allyFollowLength * 16.0f;
+						allyFollowY = allyFollowY / allyFollowLength * 16.0f;
+					}
+
+					stageEnemies[allyUpdateIndex].x += allyFollowX;
+					stageEnemies[allyUpdateIndex].y += allyFollowY;
+					tutorialAllyIndex++;
+				}
+			}
 
 			// ==============================
 			// 4方向すべて移動したか
@@ -2880,7 +2983,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 // チュートリアルの砲台を開く
 // ==============================
 
-			if (tutorialStep >= 2) {
+			if (tutorialStep >= 3) {
 
 				for (int i = 0; i < boxCount; i++) {
 
@@ -2904,7 +3007,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 // チュートリアルの弾を発射
 // ==============================
 
-			if (tutorialStep >= 2 && tutorialShotIndex < boxCount) {
+			if (tutorialStep >= 3 && tutorialShotIndex < boxCount) {
 
 				// 発射間隔を管理
 				if (tutorialAttackTimer > 0) {
@@ -2988,6 +3091,41 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 
 			// ==============================
+// チュートリアル完了判定
+// ==============================
+
+			if (tutorialStep == 3 && tutorialShotIndex >= boxCount) {
+
+				int allBulletsFinished = 1;
+
+				for (int i = 0; i < kMaxBoxes; i++) {
+					if (beams[i].isShot) {
+						allBulletsFinished = 0;
+						break;
+					}
+				}
+
+				if (allBulletsFinished) {
+					tutorialStep = 4;
+				}
+			}
+
+			// ==============================
+// チュートリアル終了後、ボス第1形態へ
+// ==============================
+
+			if (tutorialStep == 4) {
+
+				// スペースキー または コントローラーAボタン
+				if ((keys[DIK_SPACE] && !preKeys[DIK_SPACE]) ||
+					Controller::IsPressed(kPadButton10)) {
+
+					// ボス第1形態へ移行
+					skipToBossPhase(1);
+				}
+			}
+
+			// ==============================
 // コントローラーのアニメーション
 // ==============================
 
@@ -3014,6 +3152,20 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						0x66CCFFFF
 					);
 				}
+			}
+
+			// 弾切り替え用コントローラーアニメーション
+			if (tutorialStep == 2) {
+
+				switchControllerTimer++;
+
+				// 8フレームごとに次のコマへ
+				switchControllerFrame = (switchControllerTimer / 8) % 4;
+
+			} else {
+
+				switchControllerTimer = 0;
+				switchControllerFrame = 0;
 			}
 
 			// 召喚の魔法陣の描画
@@ -3122,6 +3274,18 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				0x330033FF
 			);
 
+			// 仲間をプレイヤーより後ろに描画する
+			for (int allyDrawIndex = 0; allyDrawIndex < kMaxStageEnemies; allyDrawIndex++) {
+				if (stageEnemies[allyDrawIndex].isExist && stageEnemies[allyDrawIndex].isAlly) {
+					Novice::DrawSprite(
+						(int)(stageEnemies[allyDrawIndex].x - 32),
+						(int)(stageEnemies[allyDrawIndex].y - 32),
+						allyTexture,
+						1.0f, 1.0f, 0.0f, WHITE
+					);
+				}
+			}
+
 			// プレイヤー本体
 			Novice::DrawSprite(
 				(int)(stagePlayerX - 32),
@@ -3151,8 +3315,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				Novice::ScreenPrintf(760, 740, "MOVE IN ALL 4 DIRECTIONS!");
 			}
 
+			if (tutorialAllyAcquired && tutorialStep == 2) {
+				Novice::ScreenPrintf(760, 780, "ALLY JOINED!");
+			}
 
+
+			// ダッシュチュートリアル
 			if (tutorialStep == 1) {
+
 				Novice::DrawSpriteRect(
 					700,
 					300,
@@ -3166,37 +3336,99 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f,
 					WHITE
 				);
-			} else {
-				// コントローラーのアニメーション描画
+
+			}
+			// 弾切り替えチュートリアル
+			else if (tutorialStep == 2) {
+
 				Novice::DrawSpriteRect(
-					700,                         // 描画するX座標
-					300,                         // 描画するY座標
-					controllerAnimationFrame * 200, // 切り出すX座標
-					0,                            // 切り出すY座標
-					200,                          // 切り出す幅
-					200,                          // 切り出す高さ
+					700,
+					300,
+					switchControllerFrame * 200,
+					0,
+					200,
+					200,
+					controllerTexture1,
+					0.5f,
+					2.0f,
+					0.0f,
+					WHITE
+				);
+
+			}
+			// 通常の移動チュートリアル
+			else {
+
+				Novice::DrawSpriteRect(
+					700,
+					300,
+					controllerAnimationFrame * 200,
+					0,
+					200,
+					200,
 					controllerTexture,
-					0.5,                         // 横の拡大率
-					2.0f,                         // 縦の拡大率
+					0.5f,
+					2.0f,
 					0.0f,
 					WHITE
 				);
 			}
 
 
-			// チュートリアルの説明
+			// チュートリアルの説明画像
 			if (tutorialStep == 0) {
 
-				Novice::ScreenPrintf(850, 350, "TUTORIAL");
-				Novice::ScreenPrintf(760, 500, "MOVE UP / DOWN / LEFT / RIGHT");
+				Novice::DrawSprite(
+					760, 100,
+					moji1,
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
 
 			} else if (tutorialStep == 1) {
 
-				Novice::ScreenPrintf(850, 350, "DASH TUTORIAL");
-				Novice::ScreenPrintf(760, 500, "PRESS SPACE TO DASH");
-				Novice::ScreenPrintf(760, 550, "CONTROLLER: A BUTTON");
+				Novice::DrawSprite(
+					600, 100,
+					moji2,
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
+				Novice::DrawSprite(
+					900, 100,
+					moji22,
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
 
+			} else if (tutorialStep == 2) {
+
+				Novice::DrawSprite(
+					760, 100,
+					moji3,  // 弾切り替え用の画像
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
+
+			} else if (tutorialStep == 4) {
+
+				Novice::DrawSprite(
+					760, 100,
+					moji4,
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
+
+			} else if (tutorialStep == 4) {
+
+				Novice::DrawSprite(
+					760, 100,
+					moji4,
+					2.0f, 2.0f,
+					0.0f, WHITE
+				);
 			}
+
+
 
 			// フレーム終了
 			Novice::EndFrame();
