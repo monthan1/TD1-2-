@@ -3366,6 +3366,20 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if ((keys[DIK_SPACE] && !preKeys[DIK_SPACE]) ||
 					Controller::IsPressed(kPadButton10)) {
 
+					// チュートリアルで獲得した仲間を消す
+					for (int tutorialAllyClearIndex = 0;
+						tutorialAllyClearIndex < kMaxStageEnemies;
+						tutorialAllyClearIndex++) {
+						if (stageEnemies[tutorialAllyClearIndex].isExist &&
+							stageEnemies[tutorialAllyClearIndex].isAlly) {
+							stageEnemies[tutorialAllyClearIndex].isExist = 0;
+							stageEnemies[tutorialAllyClearIndex].isAlly = 0;
+						}
+					}
+
+					// ボス戦の開始時は弾スタートにする
+					attackType = 1;
+
 					// ボス第1形態へ移行
 					skipToBossPhase(1);
 				}
