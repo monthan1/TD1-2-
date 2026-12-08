@@ -2778,9 +2778,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			drawPixelText("START", (1920 - startTextWidth) / 2, kButtonY + (kButtonHeight - 7 * kStartPixel) / 2, kStartPixel, 0xFFFFFFFF);
 
-			// 操作の説明
-			Novice::ScreenPrintf(740, kButtonY + kButtonHeight + 30, "ENTER / SPACE / A BUTTON / START BUTTON : START");
-			Novice::ScreenPrintf(740, kButtonY + kButtonHeight + 50, "ESC : QUIT");
 
 			// フレームの終了
 			Novice::EndFrame();
@@ -3611,29 +3608,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				WHITE
 			);
 
-			Novice::ScreenPrintf(760, 600, "MOVE: UP    %s",
-				tutorialMoveUp ? "OK" : "NOT YET");
-
-			Novice::ScreenPrintf(760, 630, "MOVE: DOWN  %s",
-				tutorialMoveDown ? "OK" : "NOT YET");
-
-			Novice::ScreenPrintf(760, 660, "MOVE: LEFT  %s",
-				tutorialMoveLeft ? "OK" : "NOT YET");
-
-			Novice::ScreenPrintf(760, 690, "MOVE: RIGHT %s",
-				tutorialMoveRight ? "OK" : "NOT YET");
-
-			if (tutorialMoveComplete) {
-				Novice::ScreenPrintf(760, 740, "ALL CLEAR! PRESS SPACE");
-			}
-			else {
-				Novice::ScreenPrintf(760, 740, "MOVE IN ALL 4 DIRECTIONS!");
-			}
-
-			if (tutorialAllyAcquired && tutorialStep == 2) {
-				Novice::ScreenPrintf(760, 780, "ALLY JOINED!");
-			}
-
 
 			// ダッシュチュートリアル
 			if (tutorialStep == 1) {
@@ -4420,13 +4394,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				0.0f,
 				WHITE
 			);
-
-			// UI表示
-			Novice::ScreenPrintf(10, 10, "Move : WASD");
-			Novice::ScreenPrintf(10, 30, "Call : hold SPACE to aim, release to call (red -> blue)");
-			Novice::ScreenPrintf(10, 50, "Allies : %d / %d", allyCount, kMaxStageEnemies);
-			Novice::ScreenPrintf(10, 70, "Enter the door to fight the boss");
-			Novice::ScreenPrintf(10, 90, "SHIFT : skip to FORM 2");
 
 			// フレームの終了
 			Novice::EndFrame();
@@ -8414,7 +8381,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if (bossBigTimer <= kFullBeamChargeFrames + kFullBeamFireFrames) {
 
 					Novice::DrawBox((int)fullSafeX, (int)fullSafeY, (int)kFullBeamSafeW, (int)kFullBeamSafeH, 0.0f, 0x66FF66FF, kFillModeWireFrame);
-					Novice::ScreenPrintf((int)(fullSafeX + kFullBeamSafeW * 0.5f) - 20, (int)(fullSafeY + kFullBeamSafeH * 0.5f), "SAFE");
+0
 				}
 			}
 
@@ -9672,9 +9639,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			kFillModeWireFrame
 		);
 
-		// 今の形態
-		Novice::ScreenPrintf(shieldBarX + shieldBarWidth + 20, shieldBarY - 25, "FORM : %d", bossPhase);
-
+	
 		// バリアのゲージ（シールドのゲージの下に出す）
 		if (bossBarrier > 0) {
 
@@ -9695,10 +9660,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			Novice::DrawBox(shieldBarX, barrierBarY, shieldBarWidth, barrierBarHeight, 0.0f, WHITE, kFillModeWireFrame);
 
-		}
-
-		if (bossIsInvincible) {
-			Novice::ScreenPrintf(shieldBarX + shieldBarWidth + 20, shieldBarY, "INVINCIBLE");
 		}
 
 		// ダメージの数字の描画（count0.png〜count9.png）
@@ -9748,30 +9709,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
-		// UI表示
-		Novice::ScreenPrintf(10, 10, "Move : WASD (Free Movement)");
-		Novice::ScreenPrintf(10, 30, "Dash : SPACE");
-		Novice::ScreenPrintf(10, 50, "Dash Count : %d / %d", dashCount, kMaxDashes);
-
-		if (attackType == 1) {
-			Novice::ScreenPrintf(10, 70, "Attack : 1 - Round Bullet (X : switch)");
-		}
-		else {
-			Novice::ScreenPrintf(10, 70, "Attack : 2 - Laser (X : switch)");
-		}
-		Novice::ScreenPrintf(50, 90, "Current Frame : %d", currentFrame);
-		Novice::ScreenPrintf(10, 110, "Allies : %d", allyCount);
-		if (attackType == 1) {
-			Novice::ScreenPrintf(10, 150, "Dash x4 in a SQUARE : summon %d allies (used up by MEGA LASER)", kSquareAllyCount);
-		}
-		else if (attackType == 2) {
-			Novice::ScreenPrintf(10, 150, "Dash x4 in a SQUARE : MEGA LASER (uses %d allies)", kMegaLaserAllyCost);
-		}
-		Novice::ScreenPrintf(10, 130, "SHIFT : skip (%s)", (bossPhase == 2) ? "to FORM 3" : (bossPhase >= 3) ? "to TITLE" : "to FORM 2");
-		Novice::ScreenPrintf(10, 190, "MEGA LASER allies : %d / %d", countSummonedAllies(), kMegaLaserAllyCost);
-
-		// プレイヤーのHP（右上）
-		Novice::ScreenPrintf(1440, 40, "HP");
+		
 
 		for (int hpDrawIndex = 0; hpDrawIndex < kPlayerMaxHp; hpDrawIndex++) {
 
@@ -9783,9 +9721,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
-		// ダッシュのスタミナ（HPの下）。目盛りの1つぶんがダッシュ1回
-		Novice::ScreenPrintf(1424, 92, "DASH");
-
+		
 		unsigned int staminaColor = 0x66DDFFFF;
 
 		if (staminaFlashTimer > 0 && (staminaFlashTimer / 4) % 2 == 0) {
@@ -9804,7 +9740,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// やられたとき
 		if (isPlayerDead) {
 			Novice::DrawBox(0, 0, 1920, 1180, 0.0f, 0x00000099, kFillModeSolid);
-			Novice::ScreenPrintf(880, 540, "GAME OVER");
+			
 		}
 
 		///
