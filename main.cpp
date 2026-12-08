@@ -2239,11 +2239,36 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		};
 
 	// 指定した形態のボス戦へスキップする（集めた仲間はそのまま連れて行く）
-	auto skipToBossPhase = [&](int phase) {
 
-		resetBossFight(phase);
+		auto skipToBossPhase = [&](int phase) {
 
-		scene = kSceneBoss;
+			resetBossFight(phase);
+
+			// ==============================
+			// チュートリアルの状態を初期化
+			// ==============================
+
+			// 仲間を全員リセット
+			for (int i = 0; i < kMaxStageEnemies; i++) {
+				stageEnemies[i].isAlly = 0;
+				stageEnemies[i].isSummonedAlly = 0;
+			}
+
+			allyCount = 0;
+
+			// 弾の種類を通常弾に戻す
+			attackType = 1;
+
+			// 仲間の弾を消す
+			for (int i = 0; i < kMaxAllyBullets; i++) {
+				allyBullets[i].isExist = 0;
+			}
+
+			// チュートリアルの仲間獲得状態
+			tutorialAllyAcquired = 0;
+
+			scene = kSceneBoss;
+
 
 		// BGMが流れていなければ再生する
 		if (bossBgmVoice == -1 || !Novice::IsPlayingAudio(bossBgmVoice)) {
@@ -2645,7 +2670,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				tutorialStep < 3) {
 
 				// プレイヤーの向きを記録
-				tutorialAngle = atan2f(tutorialMoveY, tutorialMoveX);
+				playerAngle = atan2f(tutorialMoveY, tutorialMoveX);
 
 				if (tutorialDashTimer <= 0 && tutorialDashStunTimer <= 0) {
 					stagePlayerX += tutorialMoveX / tutorialMoveLength * kStageSpeed;
@@ -2699,10 +2724,26 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// ダッシュ終了位置
 				tutorialDashTargetX =
-					stagePlayerX + cosf(tutorialAngle) * dashDistance;
+					stagePlayerX + cosf(playerAngle) * dashDistance;
 
 				tutorialDashTargetY =
-					stagePlayerY + sinf(tutorialAngle) * dashDistance;
+					stagePlayerY + sinf(playerAngle) * dashDistance;
+
+				// ひし形砲台の先端をボスのほうへ向ける
+				if (!isAttacking) {
+					for (int diamondAngleIndex = 0;
+						diamondAngleIndex < kMaxBoxes;
+						diamondAngleIndex++) {
+
+						if (diamonds[diamondAngleIndex].isExist) {
+
+							float dx = bossX - diamonds[diamondAngleIndex].x;
+							float dy = bossY - diamonds[diamondAngleIndex].y;
+
+							diamonds[diamondAngleIndex].angle = atan2f(dy, dx);
+						}
+					}
+				}
 
 				// 画面外に出ないようにする
 				if (tutorialDashTargetX < playerRadius)
@@ -2857,8 +2898,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 										diamonds[boxCount].y = boxY;
 
 										// 四角の中心に向ける
-										float dx = tutorialSquareCenterX - boxX;
-										float dy = tutorialSquareCenterY - boxY;
+										float dx = bossX - boxX;
+										float dy = bossY - boxY;
 
 										diamonds[boxCount].angle = atan2f(dy, dx);
 										diamonds[boxCount].openSize = 0.0f;
@@ -2869,10 +2910,20 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 								}
 							}
 
-							// 四角形が完成したら、仲間を1体獲得する
+
+							// 四角形が完成したら、仲間を2体獲得する
 							if (!tutorialAllyAcquired) {
-								for (int allySpawnIndex = 0; allySpawnIndex < kMaxStageEnemies; allySpawnIndex++) {
-									if (stageEnemies[allySpawnIndex].isExist && !stageEnemies[allySpawnIndex].isAlly) {
+
+								int tutorialSpawned = 0;
+
+								for (int allySpawnIndex = 0;
+									allySpawnIndex < kMaxStageEnemies &&
+									tutorialSpawned < kSquareAllyCount;
+									allySpawnIndex++) {
+
+									if (stageEnemies[allySpawnIndex].isExist &&
+										!stageEnemies[allySpawnIndex].isAlly) {
+
 										stageEnemies[allySpawnIndex].x = tutorialSquareCenterX;
 										stageEnemies[allySpawnIndex].y = tutorialSquareCenterY;
 										stageEnemies[allySpawnIndex].velocityX = 0.0f;
@@ -2883,11 +2934,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 										stageEnemies[allySpawnIndex].isAlly = 1;
 										stageEnemies[allySpawnIndex].isExist = 1;
 										stageEnemies[allySpawnIndex].isSummonedAlly = 0;
-										tutorialAllyAcquired = 1;
-										break;
+
+										tutorialSpawned++;
 									}
 								}
+
+								tutorialAllyAcquired = 1;
 							}
+
 
 							// 次の練習へ（仲間の獲得と同時に弾切り替えへ進む）
 							tutorialStep = 2;
@@ -2983,7 +3037,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 // チュートリアルの砲台を開く
 // ==============================
 
-			if (tutorialStep >= 3) {
+			if (tutorialStep >= 2) {
 
 				for (int i = 0; i < boxCount; i++) {
 
@@ -3153,6 +3207,59 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					);
 				}
 			}
+
+
+			// ひし形砲台の描画
+			for (int diamondDrawIndex = 0;
+				diamondDrawIndex < kMaxBoxes;
+				diamondDrawIndex++) {
+
+				if (diamonds[diamondDrawIndex].isExist &&
+					boxes[diamondDrawIndex].isExist) {
+
+					float x = diamonds[diamondDrawIndex].x;
+					float y = diamonds[diamondDrawIndex].y;
+					float angle = diamonds[diamondDrawIndex].angle;
+					float open = diamonds[diamondDrawIndex].openSize;
+
+					float frontX = cosf(angle);
+					float frontY = sinf(angle);
+
+					float sideX = -sinf(angle);
+					float sideY = cosf(angle);
+
+					float size = 20.0f;
+
+					int tipX = (int)(x + frontX * size);
+					int tipY = (int)(y + frontY * size);
+
+					int topX = (int)(x + sideX * (size - open));
+					int topY = (int)(y + sideY * (size - open));
+
+					int bottomX = (int)(x - sideX * (size - open));
+					int bottomY = (int)(y - sideY * (size - open));
+
+					int backX = (int)(x - frontX * size);
+					int backY = (int)(y - frontY * size);
+
+					Novice::DrawTriangle(
+						tipX, tipY,
+						topX, topY,
+						backX, backY,
+						boxes[diamondDrawIndex].color,
+						kFillModeSolid
+					);
+
+					Novice::DrawTriangle(
+						tipX, tipY,
+						backX, backY,
+						bottomX, bottomY,
+						boxes[diamondDrawIndex].color,
+						kFillModeSolid
+					);
+				}
+			}
+
 
 			// 弾切り替え用コントローラーアニメーション
 			if (tutorialStep == 2) {
@@ -5866,6 +5973,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// メイン砲台
 				if (boxCount < kMaxBoxes) {
+
 					boxes[boxCount].x = startX;
 					boxes[boxCount].y = startY;
 					boxes[boxCount].width = 12;
@@ -5873,7 +5981,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					boxes[boxCount].color = 0x88FFFFFF;
 					boxes[boxCount].delay = 0;
 
-					// ひし形砲台の生成
 					diamonds[boxCount].x = startX;
 					diamonds[boxCount].y = startY;
 
@@ -5888,13 +5995,19 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					boxCount++;
 				}
 
+				// 残り3個の砲台
 				for (int p = 0; p < 3; p++) {
+
 					if (boxCount < kMaxBoxes) {
 
 						float ratio = (float)(p + 1) / 4.0f;
 
-						boxes[boxCount].x = startX + (dashTargetX - startX) * ratio;
-						boxes[boxCount].y = startY + (dashTargetY - startY) * ratio;
+						boxes[boxCount].x =
+							startX + (dashTargetX - startX) * ratio;
+
+						boxes[boxCount].y =
+							startY + (dashTargetY - startY) * ratio;
+
 						boxes[boxCount].width = 12;
 						boxes[boxCount].height = 28;
 						boxes[boxCount].color = 0x88FFFFFF;
