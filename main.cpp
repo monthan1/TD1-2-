@@ -8381,7 +8381,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if (bossBigTimer <= kFullBeamChargeFrames + kFullBeamFireFrames) {
 
 					Novice::DrawBox((int)fullSafeX, (int)fullSafeY, (int)kFullBeamSafeW, (int)kFullBeamSafeH, 0.0f, 0x66FF66FF, kFillModeWireFrame);
-0
 				}
 			}
 
