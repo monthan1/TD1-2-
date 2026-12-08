@@ -2662,8 +2662,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					stagePlayerY + sinf(tutorialAngle) * dashDistance;
 
 				// 画面外に出ないようにする
-				if (tutorialDashTargetX < 32.0f)
-					tutorialDashTargetX = 32.0f;
+				if (tutorialDashTargetX < playerRadius)
+					tutorialDashTargetX = playerRadius;
 
 				if (tutorialDashTargetX > 1920.0f - playerRadius)
 					tutorialDashTargetX = 1920.0f - playerRadius;
@@ -2840,7 +2840,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 
 			// 画面外に出ないようにする
-			if (stagePlayerX < 32.0f) stagePlayerX = 32.0f;
+			if (stagePlayerX < playerRadius) stagePlayerX = playerRadius;
 			if (stagePlayerX > 1920.0f - playerRadius) stagePlayerX = 1920.0f - playerRadius;
 			if (stagePlayerY < playerRadius) stagePlayerY = playerRadius;
 			if (stagePlayerY > 1180.0f - playerRadius) stagePlayerY = 1180.0f - playerRadius;
@@ -5604,7 +5604,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				dashTargetX = startX + dashDirX * dashDistance;
 				dashTargetY = startY + dashDirY * dashDistance;
 
-				if (dashTargetX < 32.0f) dashTargetX = 32.0f;
+				if (dashTargetX < playerRadius) dashTargetX = playerRadius;
 				if (dashTargetX > 1920.0f - playerRadius) dashTargetX = 1920.0f - playerRadius;
 				if (dashTargetY < playerRadius) dashTargetY = playerRadius;
 				if (dashTargetY > 1180.0f - playerRadius) dashTargetY = 1180.0f - playerRadius;
@@ -6519,7 +6519,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		}
 
 		// 画面外制限
-		if (playerX < 32.0f) playerX = 32.0f;
+		if (playerX - playerRadius < 0.0f) playerX = playerRadius;
 		if (playerX + playerRadius > 1920.0f) playerX = 1920.0f - playerRadius;
 		if (playerY - playerRadius < 0.0f) playerY = playerRadius;
 		if (playerY + playerRadius > 1180.0f) playerY = 1180.0f - playerRadius;
@@ -7999,7 +7999,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			);
 		}
 
-		// 爆弾の描画smdf
+		// 爆弾の描画ads
 		for (int bombDrawIndex = 0; bombDrawIndex < kMaxBombs; bombDrawIndex++) {
 
 			if (bombs[bombDrawIndex].isExist) {
