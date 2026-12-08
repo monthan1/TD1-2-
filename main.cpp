@@ -7999,7 +7999,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			);
 		}
 
-		// 爆弾の描画
+		// 爆弾の描画smdf
 		for (int bombDrawIndex = 0; bombDrawIndex < kMaxBombs; bombDrawIndex++) {
 
 			if (bombs[bombDrawIndex].isExist) {
