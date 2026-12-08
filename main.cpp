@@ -585,7 +585,44 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int bossLaserEffectTexture = Novice::LoadTexture("./Resources/bossreza.png");
 
-	int bossSummonTexture = Novice::LoadTexture("./Resources/syoukan.png");
+	// 第2形態ボスの突進アニメーション（128×128が8コマ。最後のコマになったら突進）
+	int bossChargeTexture = Novice::LoadTexture("./Resources/tossin.png");
+	int bossChargeWarnMax = 0;   // 今回の突進準備の長さ（アニメを時間に合わせるため）
+
+	// 第2形態のひっかき攻撃（128×128が7コマ。binta.png は手が左、binta2.png は左右反転で手が右）
+	int bossSlapTexture = Novice::LoadTexture("./Resources/binta.png");
+	int bossSlapFlipTexture = Novice::LoadTexture("./Resources/binta2.png");
+	// 召喚時の画像（128×128が横に3コマ）
+	int syoukanTexture = Novice::LoadTexture("./Resources/syoukan.png");
+	int bossSlapStage = 0;       // 0:3枚目で構える 1:超高速で近づく 2:ひっかく
+	int bossSlapFrame = 0;       // 今の段階の経過フレーム
+	int bossSlapHit = 0;         // 今回のひっかきがもう当たったか
+	int bossSlapSideLeft = 1;    // 1 = 手が左側（プレイヤーが左にいる） 0 = 手が右側
+	const int kSlapWindupFrames = 20;       // 3枚目で止まって構える長さ
+	const float kSlapDashSpeed = 70.0f;     // 近づく速さ（1フレームに進む量）
+	const int kSlapDashMaxFrames = 45;      // 近づくのにかける最長フレーム
+	const float kSlapStopOffsetX = 100.0f;  // 止まる位置：プレイヤーから横にこれだけ離れる
+	const float kSlapStopOffsetY = 50.0f;   // 止まる位置：プレイヤーよりこれだけ上
+	const int kSlapSwingFrames = 30;        // ひっかく動き全体の長さ（4〜7枚目）
+	const float kSlapDrawLeft = 123.0f;     // 絵を描くときの、ボスの中心から左端までの距離
+	const float kSlapDrawTop = 128.0f;      // 絵を描くときの、ボスの中心から上端までの距離
+	const float kSlapScaleX = 1.92f;        // 絵の拡大率（待機の絵と同じ大きさ）
+	const float kSlapScaleY = 2.0f;
+	// ひっかく動きの、今どのコマか（0〜29フレーム → 4〜7枚目 = 番号3〜6）
+	auto getSlapSwingFrame = [](int swingTime) {
+		if (swingTime < 8) { return 3; }
+		if (swingTime < 14) { return 4; }
+		if (swingTime < 20) { return 5; }
+		return 6;
+		};
+	// 手の当たり判定（手が左のとき。コマの中のピクセル位置 左・右・上・下）。当たらないコマは 0
+	const float kSlapHandRect[7][4] = {
+		{ 0, 0, 0, 0 },{ 0, 0, 0, 0 },{ 0, 0, 0, 0 },
+		{ 0, 0, 0, 0 },          // 4枚目：足が動くだけ
+		{ 0, 26, 64, 102 },      // 5枚目：手が上がる
+		{ 0, 20, 62, 114 },      // 6枚目：手が下がり始める
+		{ 0, 46, 62, 126 }       // 7枚目：赤い爪でひっかく
+	};
 
 	int bossIdleAnimationTimer = 0;
 	int bossIdleAnimationFrame = 0;
@@ -597,7 +634,18 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int explsionTexture = Novice::LoadTexture("./Resources/explosion.png");
 	// プレイヤーの後ろについてくる仲間（子）の画像（64×64）
 	int allyTexture = Novice::LoadTexture("./Resources/ally.png");
+	// 第3形態の背景の大きな目の、中の目（黒目）の画像（250×250）
+	int redEyeTexture = Novice::LoadTexture("./Resources/redeyes.png");
+	int blueEyeTexture = Novice::LoadTexture("./Resources/blueeyes.png");
+	int lrisTexture = Novice::LoadTexture("./Resources/lris.png");
+
+	// 背景の大きな目の、中の目の種類（どれも250×250）。0番目は、最初に目が開いたときの目
+	const int kEyeTextureCount = 3;
+	int eyeTextures[kEyeTextureCount] = { lrisTexture, redEyeTexture, blueEyeTexture };
 	int countTextures[10] = { count0Texture, count1Texture, count2Texture, count3Texture, count4Texture, count5Texture, count6Texture, count7Texture, count8Texture, count9Texture };
+
+	// 第1形態のボスの画像（60×60）
+	int boss1Texture = Novice::LoadTexture("./Resources/enemy.png");
 
 	int bossBgm = Novice::LoadAudio("./Resources/dopa3.wav");
 	int bossBgmVoice = -1;   // 再生中のBGMのハンドル（SHIFTスキップで止めるために保存）
@@ -930,6 +978,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int bossCloneBombCount = 0;    // 分身の爆弾を間引く用
 	int bossSummonTimer = 0;       // 召喚の間隔用
 	int bossSummonCount = 0;       // 今回の召喚で出した数
+	int bossSummonAnimationTimer = 0; // 召喚中の連番画像用
 
 	// プレイヤーのデータ
 	float playerX = 960.0f;
@@ -1088,13 +1137,15 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (rayDx > 0.0001f) {
 				wallTx = (1920.0f - rayX) / rayDx;
-			} else if (rayDx < -0.0001f) {
+			}
+			else if (rayDx < -0.0001f) {
 				wallTx = (0.0f - rayX) / rayDx;
 			}
 
 			if (rayDy > 0.0001f) {
 				wallTy = (1180.0f - rayY) / rayDy;
-			} else if (rayDy < -0.0001f) {
+			}
+			else if (rayDy < -0.0001f) {
 				wallTy = (0.0f - rayY) / rayDy;
 			}
 
@@ -1109,7 +1160,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			// 当たった壁の向きを反転させる
 			if (wallTx < wallTy) {
 				rayDx = -rayDx;
-			} else {
+			}
+			else {
 				rayDy = -rayDy;
 			}
 		}
@@ -1490,6 +1542,32 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	const float kBg3BigEyeX = 960.0f;              // 真ん中の大きな目の場所
 	const float kBg3BigEyeY = 560.0f;
 
+	// 背景の目のまばたき（ランダムなタイミングで閉じて、閉じている間に目の色がランダムに変わる）
+	// まばたきの長さは毎回ランダム（60フレーム＝約1秒）
+	const int kBg3BlinkHalfMin = 60;               // 閉じる（開く）長さの最短
+	const int kBg3BlinkHalfMax = 120;              // 閉じる（開く）長さの最長
+	const int kBg3BlinkHoldMin = 30;               // 閉じたままの長さの最短
+	const int kBg3BlinkHoldMax = 120;              // 閉じたままの長さの最長
+	const int kBg3BlinkIntervalMin = 300;          // 次のまばたきまで開いている長さの最短
+	const int kBg3BlinkIntervalMax = 600;          // 次のまばたきまで開いている長さの最長
+	int bg3BlinkFrames = kBg3BlinkHalfMin * 2;     // 今回の「閉じる＋開く」の長さ
+	int bg3BlinkHoldFrames = kBg3BlinkHoldMin;     // 今回の閉じたままの長さ
+	int bg3IrisIndex = 0;                          // 今の目の種類（eyeTextures の番号）
+	int bg3BlinkTimer = -1;                        // -1 = まばたきしていない。0以上 = まばたき中の経過フレーム
+	int bg3NextBlink = 0;                          // 次のまばたきまでの残りフレーム数
+
+	// 目の色の出やすさ（残りは赤目と青目で半分ずつ）
+	const int kBg3BlackEyeRate = 60;               // 黒目が出る確率（%）
+
+	// 赤目が開いている間の強化
+	const float kRedEyeMoveRate = 2.0f;            // ボスの移動速度の倍率
+	const int kRedEyeTimerStep = 3;                // 攻撃までのタイマーが1フレームで進む量（3 = 間隔が約3分の1）
+	const int kRedEyeAttackStep = 2;               // 攻撃中のタイマーが1フレームで進む量（2 = 2倍速）
+
+	// 青目が開いている間のプレイヤーの強化
+	const float kBlueEyeStaminaRate = 2.0f;        // スタミナの回復の倍率
+	const float kBlueEyeShotRate = 1.8f;           // 弾とレーザーの速さの倍率
+
 	// 背景を描画する（画像2枚を縦に並べて、下に動かしながらループさせる）
 	auto drawBackground = [&]() {
 		int bgY = (int)backgroundScrollY;
@@ -1515,7 +1593,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		if (bg3Timer < kBg3BlackFrames) {
 			veilA = 255 * bg3Timer / kBg3BlackFrames;
-		} else if (bg3Timer >= kBg3LightenStart) {
+		}
+		else if (bg3Timer >= kBg3LightenStart) {
 
 			float lightenRate = (float)(bg3Timer - kBg3LightenStart) / (float)kBg3LightenFrames;
 
@@ -1542,12 +1621,22 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// ゆっくり開き始めて、ゆっくり開ききる
 				bigEyeOpen = bigEyeOpen * bigEyeOpen * (3.0f - 2.0f * bigEyeOpen);
 
-				// まばたき（開ききったあと、さっと閉じて、さっと開く）
-				int bigBlinkTime = (bg3Timer - kBg3EyeStart) % 280;
+				// まばたき（1秒かけて閉じ、1秒閉じたままにして、1秒かけて開く）
+				if (bg3BlinkTimer >= 0) {
+					int blinkHalfFrames = bg3BlinkFrames / 2;
+					float blinkOpenRate = 0.0f;
 
-				if (bg3Timer - kBg3EyeStart > kBg3EyeOpenFrames && bigBlinkTime >= 266) {
-					float bigBlinkRate = (float)(bigBlinkTime - 266) / 14.0f;
-					bigEyeOpen *= fabsf(1.0f - 2.0f * bigBlinkRate);
+					if (bg3BlinkTimer < blinkHalfFrames) {
+						blinkOpenRate = 1.0f - (float)bg3BlinkTimer / (float)blinkHalfFrames;
+					}
+					else if (bg3BlinkTimer >= blinkHalfFrames + bg3BlinkHoldFrames) {
+						blinkOpenRate = (float)(bg3BlinkTimer - blinkHalfFrames - bg3BlinkHoldFrames) / (float)blinkHalfFrames;
+					}
+
+					if (blinkOpenRate > 1.0f) {
+						blinkOpenRate = 1.0f;
+					}
+					bigEyeOpen *= blinkOpenRate;
 				}
 
 				const float kBigEyeStrength = 0.35f;   // 目の濃さ（1.0 = くっきり。小さいほど薄く、背景に溶け込む）
@@ -1563,7 +1652,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				const float kBigEyeHalfWidth = 430.0f;
 				const float kBigEyeHalfHeight = 230.0f;
 				const int kBigEyeColumnWidth = 5;
-				const float kBigIrisRadius = 125.0f;
+				const int kBigIrisImageSize = 250;           // redeyes.png の大きさ（正方形）
+				const float kBigIrisImageScale = 1.0f;       // 中の目の倍率（1.0 や 2.0 のように整数だと、ドットがきれいに出る）
+				const float kBigIrisImageCenter = 128.0f;    // 画像の中で、丸の中心がある位置（横も縦も同じ）
 
 				// 黒目は、プレイヤーのいるほうへずれる
 				float bigLookX = (bg3EyeTargetX - kBg3BigEyeX) * 0.30f;
@@ -1578,30 +1669,81 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				float bigIrisY = kBg3BigEyeY + bigLookY;
 
 
-				// 丸（黒目など）を、まぶたの形でカットしながら、縦の細い帯で描く
-				auto drawBigEyeSlice = [&](float worldX, float lidTop, float lidBottom, float sliceRadiusX, float sliceRadiusY, unsigned int sliceColor, int columnX) {
+				// 中の目（eyeTextures の画像）を、まぶたの形でカットしながら、縦の細い帯で描く
+				int irisCenterX = (int)bigIrisX;
+				int irisCenterY = (int)bigIrisY;
+				float irisDrawSize = (float)kBigIrisImageSize * kBigIrisImageScale;
+				float irisLeft = (float)irisCenterX - kBigIrisImageCenter * kBigIrisImageScale;
+				float irisTop = (float)irisCenterY - kBigIrisImageCenter * kBigIrisImageScale;
 
-					float sliceDx = (worldX - bigIrisX) / sliceRadiusX;
+				// 白目と同じように暗くする（背景になじませる）
+				unsigned int irisTint = bigEyeMix(255, 255, 255);
 
-					if (sliceDx <= -1.0f || sliceDx >= 1.0f) {
+				auto drawBigIrisStrip = [&](int columnX, float lidTop, float lidBottom) {
+
+					// この帯が、画像の左から何ピクセル目〜何ピクセル目にあたるか
+					int stripSrcLeft = (int)floorf(((float)columnX - irisLeft) / kBigIrisImageScale);
+					int stripSrcRight = (int)ceilf(((float)(columnX + kBigEyeColumnWidth) - irisLeft) / kBigIrisImageScale);
+
+					if (stripSrcLeft < 0) {
+						stripSrcLeft = 0;
+					}
+
+					if (stripSrcRight > kBigIrisImageSize) {
+						stripSrcRight = kBigIrisImageSize;
+					}
+
+					if (stripSrcRight <= stripSrcLeft) {
 						return;
 					}
 
-					float sliceHalf = sliceRadiusY * sqrtf(1.0f - sliceDx * sliceDx);
-					float sliceTop = bigIrisY - sliceHalf;
-					float sliceBottom = bigIrisY + sliceHalf;
+					// まぶたの外にはみ出す部分は描かない
+					float stripTop = irisTop;
+					float stripBottom = irisTop + irisDrawSize;
 
-					if (sliceTop < lidTop) {
-						sliceTop = lidTop;
+					if (stripTop < lidTop) {
+						stripTop = lidTop;
 					}
 
-					if (sliceBottom > lidBottom) {
-						sliceBottom = lidBottom;
+					if (stripBottom > lidBottom) {
+						stripBottom = lidBottom;
 					}
 
-					if (sliceBottom > sliceTop) {
-						Novice::DrawBox(columnX, (int)sliceTop, kBigEyeColumnWidth, (int)(sliceBottom - sliceTop) + 1, 0.0f, sliceColor, kFillModeSolid);
+					if (stripBottom <= stripTop) {
+						return;
 					}
+
+					int stripSrcTop = (int)floorf((stripTop - irisTop) / kBigIrisImageScale);
+					int stripSrcBottom = (int)ceilf((stripBottom - irisTop) / kBigIrisImageScale);
+
+					if (stripSrcTop < 0) {
+						stripSrcTop = 0;
+					}
+
+					if (stripSrcBottom > kBigIrisImageSize) {
+						stripSrcBottom = kBigIrisImageSize;
+					}
+
+					if (stripSrcBottom <= stripSrcTop) {
+						return;
+					}
+
+					int stripSrcWidth = stripSrcRight - stripSrcLeft;
+					int stripSrcHeight = stripSrcBottom - stripSrcTop;
+
+					Novice::DrawSpriteRect(
+						(int)(irisLeft + (float)stripSrcLeft * kBigIrisImageScale),
+						(int)(irisTop + (float)stripSrcTop * kBigIrisImageScale),
+						stripSrcLeft,
+						stripSrcTop,
+						stripSrcWidth,
+						stripSrcHeight,
+						eyeTextures[bg3IrisIndex],
+						((float)stripSrcWidth / (float)kBigIrisImageSize) * kBigIrisImageScale,
+						((float)stripSrcHeight / (float)kBigIrisImageSize) * kBigIrisImageScale,
+						0.0f,
+						irisTint
+					);
 					};
 
 				for (int bigColumn = -(int)kBigEyeHalfWidth; bigColumn < (int)kBigEyeHalfWidth; bigColumn += kBigEyeColumnWidth) {
@@ -1619,7 +1761,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					}
 
 					int bigColumnX = (int)(kBg3BigEyeX + (float)bigColumn);
-					float bigWorldX = kBg3BigEyeX + bigColumnOffset;
 
 					// 白目（端ほど暗く赤くなる）
 					float bigEdge = bigU * bigU;
@@ -1629,11 +1770,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 					Novice::DrawBox(bigColumnX, (int)bigLidTop, kBigEyeColumnWidth, (int)(bigLidBottom - bigLidTop) + 1, 0.0f, bigEyeMix(bigScleraR, bigScleraG, bigScleraB), kFillModeSolid);
 
-					// 黒目（外側 → 中 → 内側の3重）と、縦に細い瞳
-					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius, kBigIrisRadius, bigEyeMix(140, 18, 8), bigColumnX);
-					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius * 0.8f, kBigIrisRadius * 0.8f, bigEyeMix(192, 42, 16), bigColumnX);
-					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, kBigIrisRadius * 0.5f, kBigIrisRadius * 0.5f, bigEyeMix(255, 90, 30), bigColumnX);
-					drawBigEyeSlice(bigWorldX, bigLidTop, bigLidBottom, 18.0f, kBigIrisRadius * 0.92f, bigEyeMix(5, 0, 0), bigColumnX);
+					// 中の目（eyeTextures の画像）
+					drawBigIrisStrip(bigColumnX, bigLidTop, bigLidBottom);
 
 					// まぶたのふち
 					Novice::DrawBox(bigColumnX, (int)bigLidTop - 3, kBigEyeColumnWidth, 6, 0.0f, bigEyeMix(20, 0, 0), kFillModeSolid);
@@ -1722,7 +1860,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (dirLen > 0.001f) {
 				behindDirX /= dirLen;
 				behindDirY /= dirLen;
-			} else {
+			}
+			else {
 				behindDirX = 0.0f;
 				behindDirY = 1.0f;
 			}
@@ -1936,7 +2075,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (squareIndex == 0) {
 				turnSign = thisSign;
-			} else if (thisSign != turnSign) {
+			}
+			else if (thisSign != turnSign) {
 				return false;
 			}
 		}
@@ -1957,13 +2097,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		};
 
 	// 四角で呼んだ仲間の数を数える
+	// 呼びかけで仲間になった敵も、大型レーザーに使える味方として数える
 	auto countSummonedAllies = [&]() {
 
 		int triAllyTotal = 0;
 
 		for (int triCountIndex = 0; triCountIndex < kMaxStageEnemies; triCountIndex++) {
 
-			if (stageEnemies[triCountIndex].isExist && stageEnemies[triCountIndex].isAlly && stageEnemies[triCountIndex].isSummonedAlly) {
+			if (stageEnemies[triCountIndex].isExist && stageEnemies[triCountIndex].isAlly) {
 				triAllyTotal++;
 			}
 		}
@@ -1972,13 +2113,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		};
 
 	// 四角で呼んだ仲間を指定した数だけ消費する（極太レーザーを撃つとき）
+	// 呼びかけで仲間になった味方も、大型レーザー発射時に消費する
 	auto consumeSummonedAllies = [&](int consumeCount) {
 
 		int consumed = 0;
 
 		for (int triUseIndex = 0; triUseIndex < kMaxStageEnemies && consumed < consumeCount; triUseIndex++) {
 
-			if (!stageEnemies[triUseIndex].isExist || !stageEnemies[triUseIndex].isAlly || !stageEnemies[triUseIndex].isSummonedAlly) {
+			if (!stageEnemies[triUseIndex].isExist || !stageEnemies[triUseIndex].isAlly) {
 				continue;
 			}
 
@@ -2156,6 +2298,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		bossCloneBombCount = 0;
 		bossSummonTimer = 0;
 		bossSummonCount = 0;
+		bossSummonAnimationTimer = 0;
 		bombDropTimer = 0;
 		afterImageTimer = 0;
 
@@ -2245,36 +2388,16 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		};
 
 	// 指定した形態のボス戦へスキップする（集めた仲間はそのまま連れて行く）
+	auto skipToBossPhase = [&](int phase) {
 
-		auto skipToBossPhase = [&](int phase) {
+		resetBossFight(phase);
 
-			resetBossFight(phase);
+		scene = kSceneBoss;
 
-			// ==============================
-			// チュートリアルの状態を初期化
-			// ==============================
-
-			// 仲間を全員リセット
-			for (int i = 0; i < kMaxStageEnemies; i++) {
-				stageEnemies[i].isAlly = 0;
-				stageEnemies[i].isSummonedAlly = 0;
-			}
-
-			allyCount = 0;
-
-			// 弾の種類を通常弾に戻す
-			attackType = 1;
-
-			// 仲間の弾を消す
-			for (int i = 0; i < kMaxAllyBullets; i++) {
-				allyBullets[i].isExist = 0;
-			}
-
-			// チュートリアルの仲間獲得状態
-			tutorialAllyAcquired = 0;
-
-			scene = kSceneBoss;
-
+		// チュートリアルの追加状態をリセット
+		tutorialAllyAcquired = 0;
+		switchControllerTimer = 0;
+		switchControllerFrame = 0;
 
 		// BGMが流れていなければ再生する
 		if (bossBgmVoice == -1 || !Novice::IsPlayingAudio(bossBgmVoice)) {
@@ -2389,11 +2512,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (ch == 'S') {
 				glyph = 0;
-			} else if (ch == 'T') {
+			}
+			else if (ch == 'T') {
 				glyph = 1;
-			} else if (ch == 'A') {
+			}
+			else if (ch == 'A') {
 				glyph = 2;
-			} else if (ch == 'R') {
+			}
+			else if (ch == 'R') {
 				glyph = 3;
 			}
 
@@ -2456,7 +2582,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			screenShakeX = rand() % 7 - 3;
 			screenShakeY = rand() % 7 - 3;
 			screenShakeTimer--;
-		} else {
+		}
+		else {
 			screenShakeX = 0;
 			screenShakeY = 0;
 		}
@@ -2465,7 +2592,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// 第3形態に入ってからの時間を数える（第3形態じゃなくなったら0に戻る）
 		if (scene == kSceneBoss && bossPhase == 3) {
 			bg3Timer++;
-		} else {
+		}
+		else {
 			bg3Timer = 0;
 		}
 
@@ -2493,6 +2621,59 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			bg3EyeTargetY += (playerY - bg3EyeTargetY) * 0.15f;
 		}
 
+		// 背景の目のまばたきと、目の色の切り替え
+		if (bg3Timer == 1) {
+
+			// 第3形態に入った最初は、lris.png の目で開く
+			bg3IrisIndex = 0;
+			bg3BlinkTimer = -1;
+			bg3NextBlink = kBg3BlinkIntervalMin + rand() % (kBg3BlinkIntervalMax - kBg3BlinkIntervalMin + 1);
+		}
+		else if (bg3Timer > kBg3EyeStart + kBg3EyeOpenFrames) {
+
+			// 目が開ききったあとだけ、まばたきする
+			if (bg3BlinkTimer < 0) {
+
+				bg3NextBlink--;
+
+				if (bg3NextBlink <= 0) {
+					bg3BlinkTimer = 0;
+
+					// 今回のまばたきの速さと、閉じている長さを決める
+					bg3BlinkFrames = (kBg3BlinkHalfMin + rand() % (kBg3BlinkHalfMax - kBg3BlinkHalfMin + 1)) * 2;
+					bg3BlinkHoldFrames = kBg3BlinkHoldMin + rand() % (kBg3BlinkHoldMax - kBg3BlinkHoldMin + 1);
+				}
+			}
+			else {
+
+				bg3BlinkTimer++;
+
+				// 完全に閉じた瞬間に、目の色をランダムで変える（黒目が出やすい。同じ色が続くこともある）
+				if (bg3BlinkTimer == bg3BlinkFrames / 2) {
+
+					int eyeRoll = rand() % 100;
+
+					if (eyeRoll < kBg3BlackEyeRate) {
+						bg3IrisIndex = 0;   // 黒目
+					}
+					else {
+						bg3IrisIndex = 1 + rand() % 2;   // 1:赤目 2:青目
+					}
+				}
+
+				// まばたきが終わったら、次のまばたきまでのタイミングをランダムに決める
+				if (bg3BlinkTimer >= bg3BlinkFrames + bg3BlinkHoldFrames) {
+					bg3BlinkTimer = -1;
+					bg3NextBlink = kBg3BlinkIntervalMin + rand() % (kBg3BlinkIntervalMax - kBg3BlinkIntervalMin + 1);
+				}
+			}
+		}
+
+		// 赤目が開いているか（完全に閉じている間は含めない）
+		bool isEyeClosed = bg3BlinkTimer >= bg3BlinkFrames / 2 && bg3BlinkTimer < bg3BlinkFrames / 2 + bg3BlinkHoldFrames;
+		bool isRedEyeOpen = bg3Timer > kBg3EyeStart + kBg3EyeOpenFrames && bg3IrisIndex == 1 && !isEyeClosed;
+		bool isBlueEyeOpen = bg3Timer > kBg3EyeStart + kBg3EyeOpenFrames && bg3IrisIndex == 2 && !isEyeClosed;
+
 		// キー入力を受け取る
 		memcpy(preKeys, keys, 256);
 		Novice::GetHitKeyStateAll(keys);
@@ -2502,9 +2683,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (scene == kSceneStage || bossPhase < 2) {
 				skipToBossPhase(2);
-			} else if (bossPhase == 2) {
+			}
+			else if (bossPhase == 2) {
 				skipToBossPhase(3);
-			} else {
+			}
+			else {
 				skipToStage();
 			}
 		}
@@ -2546,7 +2729,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					Controller::SetVibration(30000, 30000);
 					vibrationTimer = 8;
 				}
-			} else {
+			}
+			else {
 
 				titleStartTimer--;
 
@@ -2952,7 +3136,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							// 次の練習へ（仲間の獲得と同時に弾切り替えへ進む）
 							tutorialStep = 2;
 
-						} else {
+						}
+						else {
 							// 四角形になっていなければやり直し
 							tutorialDashCount = 0;
 							lineCount = 0;
@@ -3034,7 +3219,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						dashControllerFrame = 0;
 					}
 				}
-			} else {
+			}
+			else {
 				dashControllerFrame = 0;
 				dashControllerTimer = 0;
 			}
@@ -3275,7 +3461,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 8フレームごとに次のコマへ
 				switchControllerFrame = (switchControllerTimer / 8) % 4;
 
-			} else {
+			}
+			else {
 
 				switchControllerTimer = 0;
 				switchControllerFrame = 0;
@@ -3424,7 +3611,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (tutorialMoveComplete) {
 				Novice::ScreenPrintf(760, 740, "ALL CLEAR! PRESS SPACE");
-			} else {
+			}
+			else {
 				Novice::ScreenPrintf(760, 740, "MOVE IN ALL 4 DIRECTIONS!");
 			}
 
@@ -3498,7 +3686,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f, WHITE
 				);
 
-			} else if (tutorialStep == 1) {
+			}
+			else if (tutorialStep == 1) {
 
 				Novice::DrawSprite(
 					600, 100,
@@ -3513,7 +3702,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f, WHITE
 				);
 
-			} else if (tutorialStep == 2) {
+			}
+			else if (tutorialStep == 2) {
 
 				Novice::DrawSprite(
 					760, 100,
@@ -3522,7 +3712,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f, WHITE
 				);
 
-			} else if (tutorialStep == 4) {
+			}
+			else if (tutorialStep == 4) {
 
 				Novice::DrawSprite(
 					760, 100,
@@ -3531,7 +3722,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f, WHITE
 				);
 
-			} else if (tutorialStep == 4) {
+			}
+			else if (tutorialStep == 4) {
 
 				Novice::DrawSprite(
 					760, 100,
@@ -3690,7 +3882,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						if (rand() % 3 == 0) {
 							stageEnemies[stageEnemyUpdateIndex].velocityX = 0.0f;
 							stageEnemies[stageEnemyUpdateIndex].velocityY = 0.0f;
-						} else {
+						}
+						else {
 							float wanderAngle = (float)(rand() % 628) / 100.0f;
 							float wanderSpeed = 0.8f + (float)(rand() % 15) / 10.0f;
 
@@ -3863,7 +4056,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					if (rand() % 3 == 0) {
 						badEnemies[badUpdateIndex].velocityX = 0.0f;
 						badEnemies[badUpdateIndex].velocityY = 0.0f;
-					} else {
+					}
+					else {
 						float badWanderAngle = (float)(rand() % 628) / 100.0f;
 						float badWanderSpeed = 0.8f + (float)(rand() % 15) / 10.0f;
 
@@ -4316,7 +4510,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				if (bossPhase == 2) {
 					bossShieldMax = kBossShieldMax2;
-				} else {
+				}
+				else {
 					// 第3形態：シールドが増えて、バリアを張る
 					bossShieldMax = kBossShieldMax3;
 					bossBarrier = kBossBarrierMax;
@@ -4339,7 +4534,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				if (bossSpeedX > 0.0f) {
 					bossSpeedX = phaseSpeed;
-				} else {
+				}
+				else {
 					bossSpeedX = -phaseSpeed;
 				}
 
@@ -4395,17 +4591,19 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		// 第2形態：シールドが半分以下で十字レーザー
 		// 第3形態：シールドが2/3以下でバリア爆発、1/3以下で全画面ビーム
-		if ((bossState < 6 || bossState == 11 || bossState == 12 || bossState == 13 || bossState == 14) && bossShield > 0) {
+		if ((bossState < 6 || bossState == 11 || bossState == 12 || bossState == 13 || bossState == 14 || bossState == 15) && bossShield > 0) {
 
 			if (bossPhase == 2 && !bossCrossUsed && bossShield <= bossShieldMax / 2) {
 
 				bossCrossUsed = 1;
 				startBigAttack(7);
-			} else if (bossPhase == 3 && !bossReflectUsed && bossShield <= bossShieldMax / 2) {
+			}
+			else if (bossPhase == 3 && !bossReflectUsed && bossShield <= bossShieldMax / 2) {
 
 				bossReflectUsed = 1;
 				startBigAttack(10);
-			} else if (kPhase3OldBigAttack && bossPhase == 3 && !bossBlastUsed && bossShield <= bossShieldMax * 2 / 3) {
+			}
+			else if (kPhase3OldBigAttack && bossPhase == 3 && !bossBlastUsed && bossShield <= bossShieldMax * 2 / 3) {
 
 				bossBlastUsed = 1;
 				startBigAttack(8);
@@ -4415,7 +4613,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					blastGapAngle[blastInitIndex] = (float)(rand() % 628) / 100.0f - 3.14f;
 					blastRingHit[blastInitIndex] = 0;
 				}
-			} else if (kPhase3OldBigAttack && bossPhase == 3 && !bossBeamUsed && bossShield <= bossShieldMax / 3) {
+			}
+			else if (kPhase3OldBigAttack && bossPhase == 3 && !bossBeamUsed && bossShield <= bossShieldMax / 3) {
 
 				bossBeamUsed = 1;
 				startBigAttack(9);
@@ -4436,12 +4635,18 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossIdleAnimationFrame = 0;
 				}
 			}
-		} else {
+		}
+		else {
 			bossIdleAnimationTimer = 0;
 			bossIdleAnimationFrame = 0;
 		}
 
 		// ボスの移動・突進処理 
+
+		// 突進準備の外にいる間は、準備の長さを覚え直せるようにリセットしておく
+		if (bossState != 1) {
+			bossChargeWarnMax = 0;
+		}
 
 		if (bossState == 0) {
 
@@ -4467,7 +4672,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			// 速さを揺らしながら横に動く
 			// 休み中（タイマーが残っている間）はほとんど動かず、攻撃の少し前から動き出す
 			float bossRestMove = (bossAttackTimer > kBossMoveStartFrames) ? 0.1f : 1.0f;
-			bossX += bossSpeedX * (1.0f + sinf(ufoMoveTimer * 0.06f) * 0.5f) * bossRestMove;
+			float redEyeMoveRate = isRedEyeOpen ? kRedEyeMoveRate : 1.0f;
+			bossX += bossSpeedX * (1.0f + sinf(ufoMoveTimer * 0.06f) * 0.5f) * bossRestMove * redEyeMoveRate;
 
 			// 画面の端で向きを変える
 			if (bossX - bossRadius <= 0.0f) {
@@ -4478,8 +4684,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				bossSpeedX = (bossPhase == 1) ? -6.0f : (bossPhase == 2) ? -9.0f : -11.0f;
 			}
 
-			// 攻撃までのカウントダウン
-			bossAttackTimer--;
+			// 攻撃までのカウントダウン（赤目の間は速く進む）
+			bossAttackTimer -= isRedEyeOpen ? kRedEyeTimerStep : 1;
 
 			if (bossAttackTimer <= 0) {
 				bossState = 1;
@@ -4488,7 +4694,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 近いほうの画面の端から爆撃を始める
 				if (bossX < 960.0f) {
 					bossSweepDirection = 1.0f;
-				} else {
+				}
+				else {
 					bossSweepDirection = -1.0f;
 				}
 
@@ -4498,8 +4705,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 今回の攻撃をここで決める（同じ攻撃は2回続かない。1回目も完全ランダム。-1 は「まだ攻撃していない」）
 				// 形態ごとの攻撃の候補（0:通常突進 1:分身突進 2:召喚 3:連続突進 4:縦レーザーの雨）。行は形態（0行目は使わない）
 				// 5:吸い込み＋爆発 6:スナイプ 7:操作反転（この3つは第3形態だけ。第3形態は候補が6つ、ほかの形態は3つ）
-				static const int kPatternPool[4][6] = { { 0, 0, 0, 0, 0, 0 },{ 0, 1, 2, 0, 0, 0 },{ 3, 1, 2, 3, 3, 3 },{ 4, 3, 2, 5, 6, 7 } };
-				static const int kPatternCount[4] = { 3, 3, 3, 6 };
+				// 8:ひっかき（第2形態だけ。第2形態は候補が4つ）
+				static const int kPatternPool[4][7] = { { 0, 0, 0, 0, 0, 0, 0 },{ 0, 1, 2, 0, 0, 0, 0 },{ 3, 1, 2, 8, 3, 3, 0 },{ 4, 3, 2, 5, 6, 7, 0 } };
+				static const int kPatternCount[4] = { 3, 3, 4, 6 };
 				int pickedPattern = kPatternPool[bossPhase][rand() % kPatternCount[bossPhase]];
 
 				while (pickedPattern == bossPatternIndex) {
@@ -4510,16 +4718,20 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				if (bossPatternIndex == 1) {
 					bossIsCloneCharge = 1;
-				} else if (bossPatternIndex == 2) {
+				}
+				else if (bossPatternIndex == 2) {
 					// 召喚（突進ではなく状態5へ）
 					bossState = 5;
 					bossAttackTimer = 100;
 					bossSummonTimer = 0;
 					bossSummonCount = 0;
-				} else if (bossPatternIndex == 3) {
+					bossSummonAnimationTimer = 0;
+				}
+				else if (bossPatternIndex == 3) {
 					// 連続突進（今回の突進のあと、あと2回続けて突進する）
 					bossChainLeft = 2;
-				} else if (bossPatternIndex == 4) {
+				}
+				else if (bossPatternIndex == 4) {
 					// 縦レーザーの雨（状態11へ）
 					bossState = 11;
 					bossRainTimer = 0;
@@ -4529,7 +4741,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					for (int rainInitIndex = 0; rainInitIndex < kRainColumns; rainInitIndex++) {
 						rainLaneOn[rainInitIndex] = 0;
 					}
-				} else if (bossPatternIndex == 5) {
+				}
+				else if (bossPatternIndex == 5) {
 					// 吸い込み＋爆発（状態12へ）
 					bossState = 12;
 					bossSuckTimer = 0;
@@ -4558,12 +4771,26 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossFogTimer = 0;
 				}
 
+				else if (bossPatternIndex == 8) {
+					// ひっかき（状態15へ）
+					bossState = 15;
+					bossSlapStage = 0;
+					bossSlapFrame = 0;
+					bossSlapHit = 0;
+					bossSlapSideLeft = (playerX < bossX) ? 1 : 0;
+				}
+
 			}
 		}
 
 		else if (bossState == 1) {
 
-			bossAttackTimer--;
+			// 突進準備の最初のフレームの残り時間を、準備の長さとして覚える
+			if (bossAttackTimer > bossChargeWarnMax) {
+				bossChargeWarnMax = bossAttackTimer;
+			}
+
+			bossAttackTimer -= isRedEyeOpen ? kRedEyeAttackStep : 1;
 
 			if (bossAttackTimer <= 0) {
 
@@ -4577,7 +4804,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					// 方向×速さで突進の速度にする
 					bossChargeVelocityX = chargeDx / chargeLength * 22.0f;
 					bossChargeVelocityY = chargeDy / chargeLength * 22.0f;
-				} else {
+				}
+				else {
 					bossChargeVelocityX = 0.0f;
 					bossChargeVelocityY = 22.0f;
 				}
@@ -4596,7 +4824,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					if (bossAttackTimer < 1) {
 						bossAttackTimer = 1;
 					}
-				} else {
+				}
+				else {
 					// プレイヤーの近くまで届く長さにする（近すぎ・遠すぎは調整）
 					bossAttackTimer = (int)(chargeLength / 22.0f);
 
@@ -4651,7 +4880,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							// 本体
 							bossChargeVelocityX = slotVelocityX;
 							bossChargeVelocityY = slotVelocityY;
-						} else {
+						}
+						else {
 
 							// 分身
 							bossClones[cloneSpawnIndex].x = bossX;
@@ -4701,8 +4931,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 
 			// ボスの移動
-			bossX += bossChargeVelocityX;
-			bossY += bossChargeVelocityY;
+			float redEyeChargeRate = isRedEyeOpen ? kRedEyeMoveRate : 1.0f;
+			bossX += bossChargeVelocityX * redEyeChargeRate;
+			bossY += bossChargeVelocityY * redEyeChargeRate;
 
 			// 突進してくるボス本体と分身に当たったらダメージ（ダッシュで避けられる）
 			{
@@ -4821,7 +5052,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossChainLeft--;
 					bossState = 1;
 					bossAttackTimer = 25;
-				} else {
+				}
+				else {
 					// 硬直へ
 					bossState = 3;
 					bossAttackTimer = 60;
@@ -4831,7 +5063,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		else if (bossState == 3) {
 
-			bossAttackTimer--;
+			bossAttackTimer -= isRedEyeOpen ? kRedEyeAttackStep : 1;
 
 			if (bossAttackTimer <= 0) {
 				// 以前はここでグリッチ爆弾を投げる回転攻撃（120フレーム）が入っていた。攻撃の間隔が変わらないよう、そのぶんも待機に足す
@@ -4853,32 +5085,38 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			bossX += (960.0f - bossX) * 0.08f;
 			bossY += (260.0f - bossY) * 0.08f;
 
-			// 一定間隔で赤い敵を出す（4体）
-			bossSummonTimer++;
+			// 召喚画像のアニメーションを進める
+			bossSummonAnimationTimer++;
+
+			// 一定間隔で紫の穴から赤い敵を出す（左右から2体ずつ、合計4体）
+			bossSummonTimer += isRedEyeOpen ? kRedEyeAttackStep : 1;
 
 			if (bossSummonTimer >= 22 && bossSummonCount < 4) {
 
 				bossSummonTimer = 0;
-				bossSummonCount++;
 
-				// 空いてる枠に召喚する
-				for (int summonSpawnIndex = 0; summonSpawnIndex < kMaxSummons; summonSpawnIndex++) {
+				// 画像の左右にある紫の穴の位置から、それぞれ1体ずつ出す
+				for (int summonPortalIndex = 0; summonPortalIndex < 2; summonPortalIndex++) {
 
-					if (!summons[summonSpawnIndex].isExist) {
+					for (int summonSpawnIndex = 0; summonSpawnIndex < kMaxSummons; summonSpawnIndex++) {
 
-						// ボスの位置からランダムな向きに飛び出す
-						float summonAngle = (float)(rand() % 628) / 100.0f;
+						if (!summons[summonSpawnIndex].isExist) {
 
-						summons[summonSpawnIndex].x = bossX;
-						summons[summonSpawnIndex].y = bossY;
-						summons[summonSpawnIndex].velocityX = cosf(summonAngle) * 14.0f;
-						summons[summonSpawnIndex].velocityY = sinf(summonAngle) * 14.0f;
-						summons[summonSpawnIndex].life = 300;
-						summons[summonSpawnIndex].isExist = 1;
+							// 紫の穴は画像の左下・右下にある（画像を2倍で描画する位置に合わせる）
+							summons[summonSpawnIndex].x = bossX + (summonPortalIndex == 0 ? -92.0f : 92.0f);
+							summons[summonSpawnIndex].y = bossY + 78.0f;
 
-						screenShakeTimer = 4;
+							// 穴からランダムな向きに飛び出す
+							float summonAngle = (float)(rand() % 628) / 100.0f;
+							summons[summonSpawnIndex].velocityX = cosf(summonAngle) * 14.0f;
+							summons[summonSpawnIndex].velocityY = sinf(summonAngle) * 14.0f;
+							summons[summonSpawnIndex].life = 300;
+							summons[summonSpawnIndex].isExist = 1;
+							bossSummonCount++;
 
-						break;
+							screenShakeTimer = 4;
+							break;
+						}
 					}
 				}
 			}
@@ -4975,7 +5213,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if (bossBigTimer > kBigChargeFrames - 40 && bossBigTimer % 6 == 0) {
 					screenShakeTimer = 3;
 				}
-			} else {
+			}
+			else {
 
 				int crossTime = bossBigTimer - kBigChargeFrames - 1;
 				int crossWave = crossTime / (kCrossWarnFrames + kCrossFireFrames);
@@ -5246,16 +5485,19 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 最初の溜め
 				bossRainStage = 0;
 				bossRainFrame = bossRainTimer;
-			} else {
+			}
+			else {
 
 				int rainWave = rainTime / rainWaveLength;
 				bossRainFrame = rainTime % rainWaveLength;
 
 				if (bossRainFrame < kRainWarnFrames) {
 					bossRainStage = 1;
-				} else if (bossRainFrame < kRainWarnFrames + kRainFireFrames) {
+				}
+				else if (bossRainFrame < kRainWarnFrames + kRainFireFrames) {
 					bossRainStage = 2;
-				} else {
+				}
+				else {
 					bossRainStage = 3;
 				}
 
@@ -5343,7 +5585,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 最初の溜め
 				bossSuckStage = 0;
 				bossSuckFrame = bossSuckTimer;
-			} else if (suckTime < kSuckPullFrames) {
+			}
+			else if (suckTime < kSuckPullFrames) {
 
 				// 引き寄せ（ダッシュ中は、あとのダッシュ移動で位置が上書きされるので、ダッシュで抜け出せる）
 				bossSuckStage = 1;
@@ -5365,7 +5608,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						playerY += suckDy / suckLength * suckPower;
 					}
 				}
-			} else {
+			}
+			else {
 
 				// 爆発
 				bossSuckStage = 2;
@@ -5405,7 +5649,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			bossX += (960.0f - bossX) * 0.08f;
 			bossY += (260.0f - bossY) * 0.08f;
 
-			bossSnipeFrame++;
+			// 赤目の間は速くなる（ロックオンと発射の長さは、避けられるようにそのまま）
+			bool isSnipeSpeedUp = isRedEyeOpen && bossSnipeStage != 2 && bossSnipeStage != 3;
+			bossSnipeFrame += isSnipeSpeedUp ? kRedEyeAttackStep : 1;
 
 			if (bossSnipeStage == 0) {
 
@@ -5415,7 +5661,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossSnipeFrame = 0;
 					bossSnipeAngle = atan2f(playerY - bossY, playerX - bossX);
 				}
-			} else if (bossSnipeStage == 1) {
+			}
+			else if (bossSnipeStage == 1) {
 
 				// 線がプレイヤーを追いかける（少し遅れてついてくる）
 				float snipeTargetAngle = atan2f(playerY - bossY, playerX - bossX);
@@ -5434,7 +5681,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossSnipeStage = 2;
 					bossSnipeFrame = 0;
 				}
-			} else if (bossSnipeStage == 2) {
+			}
+			else if (bossSnipeStage == 2) {
 
 				// ロックオン（線が止まる。この間に線の外へ逃げる）
 				if (bossSnipeFrame >= kSnipeLockFrames) {
@@ -5445,7 +5693,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					screenShakeTimer = 12;
 
 				}
-			} else if (bossSnipeStage == 3) {
+			}
+			else if (bossSnipeStage == 3) {
 
 				// 発射：レーザーに当たったらダメージ（ダッシュで避けられる）
 				if (!bossSnipeHit && isPlayerInBeam(bossSnipeAngle, kSnipeBeamHalfWidth)) {
@@ -5459,7 +5708,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bossSnipeStage = 4;
 					bossSnipeFrame = 0;
 				}
-			} else {
+			}
+			else {
 
 				// 次の狙いまでの間
 				if (bossSnipeFrame >= kSnipeGapFrames) {
@@ -5471,7 +5721,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						// 全部撃ったら、硬直へ
 						bossState = 3;
 						bossAttackTimer = 60;
-					} else {
+					}
+					else {
 						bossSnipeStage = 1;
 						bossSnipeFrame = 0;
 					}
@@ -5522,6 +5773,106 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
+		// ひっかき（第2形態。3枚目で止まって構え → 超高速でプレイヤーに近づき → 4〜7枚目で手を振る。手が当たり判定）
+		else if (bossState == 15) {
+
+			bossSlapFrame++;
+
+			if (bossSlapStage == 0) {
+
+				// 3枚目で止まって構える（手が向く側だけ、プレイヤーのいる側に合わせる）
+				bossSlapSideLeft = (playerX < bossX) ? 1 : 0;
+
+				if (bossSlapFrame >= kSlapWindupFrames) {
+					bossSlapStage = 1;
+					bossSlapFrame = 0;
+				}
+			}
+			else if (bossSlapStage == 1) {
+
+				// 超高速で、手がプレイヤーに届く位置へ近づく
+				float slapTargetX = playerX + (bossSlapSideLeft ? kSlapStopOffsetX : -kSlapStopOffsetX);
+				float slapTargetY = playerY - kSlapStopOffsetY;
+
+				if (slapTargetX < bossRadius) { slapTargetX = bossRadius; }
+				if (slapTargetX > 1920.0f - bossRadius) { slapTargetX = 1920.0f - bossRadius; }
+				if (slapTargetY < bossRadius) { slapTargetY = bossRadius; }
+				if (slapTargetY > 1180.0f - bossRadius) { slapTargetY = 1180.0f - bossRadius; }
+
+				float slapDx = slapTargetX - bossX;
+				float slapDy = slapTargetY - bossY;
+				float slapLength = sqrtf(slapDx * slapDx + slapDy * slapDy);
+
+				if (slapLength <= kSlapDashSpeed || bossSlapFrame >= kSlapDashMaxFrames) {
+
+					// 着いたら、その場でひっかく
+					bossX = slapTargetX;
+					bossY = slapTargetY;
+					bossSlapStage = 2;
+					bossSlapFrame = 0;
+					bossSlapHit = 0;
+				}
+				else {
+					bossX += slapDx / slapLength * kSlapDashSpeed;
+					bossY += slapDy / slapLength * kSlapDashSpeed;
+				}
+			}
+			else {
+
+				int slapSwingFrame = getSlapSwingFrame(bossSlapFrame);
+
+				// 手が下りてくる瞬間に画面を揺らす
+				if (bossSlapFrame == 14) {
+					screenShakeTimer = 10;
+				}
+
+				// 手の当たり判定（コマの中の位置を、画面の位置に直して、プレイヤーの丸と重なっているか調べる）
+				const float* slapRect = kSlapHandRect[slapSwingFrame];
+
+				if (!bossSlapHit && slapRect[1] > slapRect[0]) {
+
+					float slapLocalLeft = slapRect[0];
+					float slapLocalRight = slapRect[1];
+
+					// 手が右側のときは、絵が左右反転しているので、位置も反転させる
+					if (!bossSlapSideLeft) {
+						slapLocalLeft = 128.0f - slapRect[1];
+						slapLocalRight = 128.0f - slapRect[0];
+					}
+
+					float slapHandLeft = bossX - kSlapDrawLeft + slapLocalLeft * kSlapScaleX;
+					float slapHandRight = bossX - kSlapDrawLeft + slapLocalRight * kSlapScaleX;
+					float slapHandTop = bossY - kSlapDrawTop + slapRect[2] * kSlapScaleY;
+					float slapHandBottom = bossY - kSlapDrawTop + slapRect[3] * kSlapScaleY;
+
+					// 四角の中でプレイヤーにいちばん近い点
+					float slapNearX = playerX;
+					float slapNearY = playerY;
+
+					if (slapNearX < slapHandLeft) { slapNearX = slapHandLeft; }
+					if (slapNearX > slapHandRight) { slapNearX = slapHandRight; }
+					if (slapNearY < slapHandTop) { slapNearY = slapHandTop; }
+					if (slapNearY > slapHandBottom) { slapNearY = slapHandBottom; }
+
+					float slapHitDx = playerX - slapNearX;
+					float slapHitDy = playerY - slapNearY;
+
+					if (sqrtf(slapHitDx * slapHitDx + slapHitDy * slapHitDy) <= playerRadius * 0.7f) {
+
+						if (damagePlayer(2)) {
+							bossSlapHit = 1;
+						}
+					}
+				}
+
+				// ひっかき終わったら、硬直へ
+				if (bossSlapFrame >= kSlapSwingFrames) {
+					bossState = 3;
+					bossAttackTimer = 60;
+				}
+			}
+		}
+
 		// ボスの突進準備中にオーラを大きくする
 		if (bossState == 1) {
 			bossAuraRadius += 2.0f;
@@ -5535,7 +5886,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (bossAuraAlpha > 1.0f) {
 				bossAuraAlpha = 1.0f;
 			}
-		} else {
+		}
+		else {
 			bossAuraRadius = 0.0f;
 			bossAuraAlpha = 0.0f;
 		}
@@ -5579,7 +5931,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// 操作反転の残り時間
 		if (isPlayerDead) {
 			playerReverseTimer = 0;
-		} else if (playerReverseTimer > 0) {
+		}
+		else if (playerReverseTimer > 0) {
 			playerReverseTimer--;
 		}
 
@@ -5622,7 +5975,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (currentFrame < 150)
 			{
 				currentFrame++;
-			} else
+			}
+			else
 			{
 				currentFrame = 150;
 				isCurrentFrameCount = 0;
@@ -5907,10 +6261,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		// ダッシュしてから少し待つと、スタミナが回復していく
 		if (staminaRegenTimer > 0) {
-			staminaRegenTimer--;
-		} else if (stamina < kStaminaMax) {
+			staminaRegenTimer -= isBlueEyeOpen ? 2 : 1;   // 青目の間は回復が始まるのも早い
+		}
+		else if (stamina < kStaminaMax) {
 
-			stamina += kStaminaRegen;
+			stamina += kStaminaRegen * (isBlueEyeOpen ? kBlueEyeStaminaRate : 1.0f);
 
 			if (stamina > kStaminaMax) {
 				stamina = kStaminaMax;
@@ -5979,7 +6334,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// メイン砲台
 				if (boxCount < kMaxBoxes) {
-
 					boxes[boxCount].x = startX;
 					boxes[boxCount].y = startY;
 					boxes[boxCount].width = 12;
@@ -5987,6 +6341,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					boxes[boxCount].color = 0x88FFFFFF;
 					boxes[boxCount].delay = 0;
 
+					// ひし形砲台の生成
 					diamonds[boxCount].x = startX;
 					diamonds[boxCount].y = startY;
 
@@ -6001,19 +6356,13 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					boxCount++;
 				}
 
-				// 残り3個の砲台
 				for (int p = 0; p < 3; p++) {
-
 					if (boxCount < kMaxBoxes) {
 
 						float ratio = (float)(p + 1) / 4.0f;
 
-						boxes[boxCount].x =
-							startX + (dashTargetX - startX) * ratio;
-
-						boxes[boxCount].y =
-							startY + (dashTargetY - startY) * ratio;
-
+						boxes[boxCount].x = startX + (dashTargetX - startX) * ratio;
+						boxes[boxCount].y = startY + (dashTargetY - startY) * ratio;
 						boxes[boxCount].width = 12;
 						boxes[boxCount].height = 28;
 						boxes[boxCount].color = 0x88FFFFFF;
@@ -6234,10 +6583,12 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (megaLaserState == 1) {
 				if (megaLaserTimer < kMegaChargeFrames / 2) {
 					Controller::SetVibration(12000, 12000);
-				} else {
+				}
+				else {
 					Controller::SetVibration(30000, 30000);
 				}
-			} else {
+			}
+			else {
 				Controller::SetVibration(60000, 60000);
 			}
 
@@ -6260,7 +6611,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					megaLaserTimer = 0;
 					screenShakeTimer = 20;
 				}
-			} else {
+			}
+			else {
 
 				// 出るときは8フレームで太くなり、消えるときは15フレームで細くなる
 				float megaHitGrow = (float)megaLaserTimer / 8.0f;
@@ -6362,7 +6714,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (attackTimer > 0) {
 				attackTimer--;
-			} else {
+			}
+			else {
 
 				if (currentAttackIndex < boxCount) {
 
@@ -6390,7 +6743,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 								beams[currentAttackIndex].trailX[trailInitIndex] = startX;
 								beams[currentAttackIndex].trailY[trailInitIndex] = startY;
 							}
-						} else if (attackType == 2) {
+						}
+						else if (attackType == 2) {
 
 							lasers[currentAttackIndex].x = startX;
 							lasers[currentAttackIndex].y = startY;
@@ -6411,7 +6765,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 					currentAttackIndex++;
 					attackTimer = 2;
-				} else {
+				}
+				else {
 
 					for (int diamondClearIndex = 0;
 						diamondClearIndex < kMaxBoxes;
@@ -6554,11 +6909,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 										int colorType = rand() % 4;
 										if (colorType == 0) {
 											glitchParticles[glitchSpawnIndex].color = 0xFF2255FF;
-										} else if (colorType == 1) {
+										}
+										else if (colorType == 1) {
 											glitchParticles[glitchSpawnIndex].color = 0xAA22FFFF;
-										} else if (colorType == 2) {
+										}
+										else if (colorType == 2) {
 											glitchParticles[glitchSpawnIndex].color = 0x00FFFFFF;
-										} else {
+										}
+										else {
 											glitchParticles[glitchSpawnIndex].color = WHITE;
 										}
 
@@ -6567,12 +6925,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 									}
 								}
 							}
-						} else {
+						}
+						else {
 							bombs[bombUpdateIndex].life = 25;
 							screenShakeTimer = 12;
 						}
 					}
-				} else {
+				}
+				else {
 
 					bombs[bombUpdateIndex].life--;
 
@@ -6669,6 +7029,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					beams[beamUpdateIndex].speed = 35.0f;
 				}
 
+				// 青目の間は弾が速くなる
+				float blueEyeBeamRate = isBlueEyeOpen ? kBlueEyeShotRate : 1.0f;
+
 				// 弾はボスを追いかける（ボスが動いても絶対に当たる）
 				{
 					float homingDx = bossX - beams[beamUpdateIndex].x;
@@ -6685,15 +7048,16 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						if (homingVLength > 0.001f) {
 							beams[beamUpdateIndex].velocityX = homingVx / homingVLength;
 							beams[beamUpdateIndex].velocityY = homingVy / homingVLength;
-						} else {
+						}
+						else {
 							beams[beamUpdateIndex].velocityX = homingDx / homingLength;
 							beams[beamUpdateIndex].velocityY = homingDy / homingLength;
 						}
 					}
 				}
 
-				beams[beamUpdateIndex].x += beams[beamUpdateIndex].velocityX * beams[beamUpdateIndex].speed;
-				beams[beamUpdateIndex].y += beams[beamUpdateIndex].velocityY * beams[beamUpdateIndex].speed;
+				beams[beamUpdateIndex].x += beams[beamUpdateIndex].velocityX * beams[beamUpdateIndex].speed * blueEyeBeamRate;
+				beams[beamUpdateIndex].y += beams[beamUpdateIndex].velocityY * beams[beamUpdateIndex].speed * blueEyeBeamRate;
 
 				float dx = bossX - beams[beamUpdateIndex].x;
 				float dy = bossY - beams[beamUpdateIndex].y;
@@ -6772,12 +7136,13 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				if (lasers[laserUpdateIndex].length < lasers[laserUpdateIndex].maxLength) {
 
-					lasers[laserUpdateIndex].length += 60.0f;
+					lasers[laserUpdateIndex].length += 60.0f * (isBlueEyeOpen ? kBlueEyeShotRate : 1.0f);
 
 					if (lasers[laserUpdateIndex].length > lasers[laserUpdateIndex].maxLength) {
 						lasers[laserUpdateIndex].length = lasers[laserUpdateIndex].maxLength;
 					}
-				} else {
+				}
+				else {
 
 					lasers[laserUpdateIndex].timer++;
 
@@ -7563,7 +7928,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			Novice::DrawEllipse((int)megaLaserX + screenShakeX, (int)megaLaserY + screenShakeY, (int)megaOrb, (int)megaOrb, 0.0f, 0x3399FFAA, kFillModeSolid);
 			Novice::DrawEllipse((int)megaLaserX + screenShakeX, (int)megaLaserY + screenShakeY, (int)(megaOrb * 0.5f), (int)(megaOrb * 0.5f), 0.0f, 0xFFFFFFFF, kFillModeSolid);
-		} else if (megaLaserState == 2) {
+		}
+		else if (megaLaserState == 2) {
 
 			// 出るときは8フレームで太くなり、消えるときは15フレームで細くなる
 			float megaDrawGrow = (float)megaLaserTimer / 8.0f;
@@ -7641,7 +8007,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// 溜め
 				drawBossCharge(bossRainTimer, kRainChargeFrames, 0xFF4444FF);
-			} else if (bossRainStage == 1 || bossRainStage == 2) {
+			}
+			else if (bossRainStage == 1 || bossRainStage == 2) {
 
 				for (int rainDrawIndex = 0; rainDrawIndex < kRainColumns; rainDrawIndex++) {
 
@@ -7658,7 +8025,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						if ((bossRainFrame / 6) % 2 == 0 || bossRainFrame > kRainWarnFrames - 15) {
 							Novice::DrawBox(rainLaneLeft, 0, rainLaneWidth, 1180, 0.0f, 0xFF303040, kFillModeSolid);
 						}
-					} else {
+					}
+					else {
 
 						// 出るときは4フレームで太くなり、消えるときは8フレームで細くなる
 						int rainFireFrame = bossRainFrame - kRainWarnFrames;
@@ -7730,12 +8098,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// 溜め
 				drawBossCharge(bossSnipeFrame, kSnipeChargeFrames, 0xFF4444FF);
-			} else if (bossSnipeStage == 1) {
+			}
+			else if (bossSnipeStage == 1) {
 
 				// 追いかける細い線と、プレイヤーの照準
 				drawBossWarningLine(bossSnipeAngle, 4.0f);
 				Novice::DrawEllipse((int)playerX + screenShakeX, (int)playerY + screenShakeY, 70, 70, 0.0f, 0xFF4040AA, kFillModeWireFrame);
-			} else if (bossSnipeStage == 2) {
+			}
+			else if (bossSnipeStage == 2) {
 
 				// ロックオン（太い線が点滅して、最後は出しっぱなし）
 				if ((bossSnipeFrame / 3) % 2 == 0 || bossSnipeFrame > kSnipeLockFrames - 10) {
@@ -7743,7 +8113,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				}
 
 				Novice::DrawEllipse((int)playerX + screenShakeX, (int)playerY + screenShakeY, 50, 50, 0.0f, 0xFF2020FF, kFillModeWireFrame);
-			} else if (bossSnipeStage == 3) {
+			}
+			else if (bossSnipeStage == 3) {
 
 				// 発射（出るときは3フレームで太くなり、消えるときは5フレームで細くなる）
 				float snipeGrow = (float)(bossSnipeFrame + 1) / 3.0f;
@@ -7772,7 +8143,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				// 溜め
 				drawBossCharge(bossSuckTimer, kSuckChargeFrames, 0xFF4444FF);
-			} else if (bossSuckStage == 1) {
+			}
+			else if (bossSuckStage == 1) {
 
 				// 吸い込みの輪（外から内へ縮んでいく。ボスに近いほど濃くなる）
 				for (int suckRingIndex = 0; suckRingIndex < 4; suckRingIndex++) {
@@ -7811,7 +8183,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				if (suckWarnFrame < 0) {
 
 					Novice::DrawEllipse(suckCenterX, suckCenterY, suckR, suckR, 0.0f, 0xFF404060, kFillModeWireFrame);
-				} else {
+				}
+				else {
 
 					// 最後の15フレームは点滅をやめて出しっぱなし
 					if ((suckWarnFrame / 6) % 2 == 0 || suckWarnFrame > kSuckWarnFrames - 15) {
@@ -7823,7 +8196,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					Novice::DrawEllipse(suckCenterX, suckCenterY, suckWarnInner, suckWarnInner, 0.0f, 0xFF303050, kFillModeSolid);
 					Novice::DrawEllipse(suckCenterX, suckCenterY, suckR, suckR, 0.0f, 0xFF4040FF, kFillModeWireFrame);
 				}
-			} else {
+			}
+			else {
 
 				// 爆発：広がる衝撃の輪と、bakuhatu.png の爆発
 				float suckBlastRate = (float)(bossSuckFrame + 1) / (float)kSuckBlastFrames;
@@ -7869,7 +8243,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (bossBigTimer <= kBigChargeFrames) {
 
 				drawBossCharge(bossBigTimer, kBigChargeFrames, 0xFF4444FF);
-			} else {
+			}
+			else {
 
 				int crossTime = bossBigTimer - kBigChargeFrames - 1;
 				int crossWave = crossTime / (kCrossWarnFrames + kCrossFireFrames);
@@ -7895,7 +8270,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							if ((crossInWave / 6) % 2 == 0 || crossInWave > kCrossWarnFrames - 15) {
 								drawBossWarningLine(crossAngle, kCrossLaserWidth * 0.5f);
 							}
-						} else {
+						}
+						else {
 
 							// 出るときは4フレームで太くなり、消えるときは8フレームで細くなる
 							float crossGrow = (float)(crossInWave - kCrossWarnFrames + 1) / 4.0f;
@@ -7998,9 +8374,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 				if (bossBigTimer <= kFullBeamChargeFrames) {
 					fullAlpha = 0x10 + (unsigned int)((bossBigTimer - 30) * 0x40 / (kFullBeamChargeFrames - 30));
-				} else if (bossBigTimer <= kFullBeamChargeFrames + kFullBeamFireFrames) {
+				}
+				else if (bossBigTimer <= kFullBeamChargeFrames + kFullBeamFireFrames) {
 					fullAlpha = (bossBigTimer % 2 == 0) ? 0xC0 : 0xE0;
-				} else {
+				}
+				else {
 					fullAlpha = 0xC0 - (unsigned int)((bossBigTimer - kFullBeamChargeFrames - kFullBeamFireFrames) * 0xC0 / 30);
 				}
 
@@ -8041,7 +8419,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			if (bossBigTimer <= kBigChargeFrames) {
 
 				drawBossCharge(bossBigTimer, kBigChargeFrames, 0xFF4444FF);
-			} else {
+			}
+			else {
 
 				int reflectTime = bossBigTimer - kBigChargeFrames - 1;
 				int reflectWave = reflectTime / (kReflectWarnFrames + kReflectFireFrames);
@@ -8075,7 +8454,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 									);
 								}
 							}
-						} else {
+						}
+						else {
 
 							// 出るときは4フレームで太くなり、消えるときは8フレームで細くなる
 							float reflectGrow = (float)(reflectInWave - kReflectWarnFrames + 1) / 4.0f;
@@ -8200,7 +8580,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						Novice::DrawLine((int)(rotStartX - rotSideX * rotHalf), (int)(rotStartY - rotSideY * rotHalf),
 							(int)(rotEndX - rotSideX * rotHalf), (int)(rotEndY - rotSideY * rotHalf), 0xFF000088);
 					}
-				} else {
+				}
+				else {
 
 					// 外側の赤い太いレーザー
 					// 発射したあと10フレームかけて太くなる
@@ -8274,6 +8655,30 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		if (bossState == 1 || bossState == 2) {
 			bossColor = WHITE;
+		}
+
+		// 目の色に合わせて、ボスをオーラで包む（ボス本体より先に描く）
+		if (isRedEyeOpen) {
+
+			// 色は RGB だけ。透明度は下で足す
+			unsigned int eyeAuraColor = 0xFF222200;
+			float eyeAuraPulse = sinf((float)bg3Timer * 0.15f) * 10.0f;
+
+			// 薄い丸を重ねて、中心ほど濃くする
+			for (int eyeAuraIndex = 0; eyeAuraIndex < 6; eyeAuraIndex++) {
+
+				int eyeAuraSize = (int)(bossRadius * (1.9f - 0.15f * (float)eyeAuraIndex) + eyeAuraPulse);
+
+				Novice::DrawEllipse(
+					(int)bossX + screenShakeX,
+					(int)bossY + screenShakeY,
+					eyeAuraSize,
+					eyeAuraSize,
+					0.0f,
+					eyeAuraColor | 0x22,
+					kFillModeSolid
+				);
+			}
 		}
 
 		// ボスの危険な赤いオーラ
@@ -8350,7 +8755,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			);
 		}
 
-		// 爆弾の描画ads
+		// 爆弾の描画
 		for (int bombDrawIndex = 0; bombDrawIndex < kMaxBombs; bombDrawIndex++) {
 
 			if (bombs[bombDrawIndex].isExist) {
@@ -8395,7 +8800,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							kFillModeWireFrame
 						);
 					}
-				} else if (bombs[bombDrawIndex].isGlitch) {
+				}
+				else if (bombs[bombDrawIndex].isGlitch) {
 
 					// グリッチ爆発の中心フラッシュ
 					if (bombs[bombDrawIndex].life > 8) {
@@ -8421,9 +8827,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 						unsigned int glitchColor = 0x00FFFFFF;
 						if (glitchLineIndex % 4 == 0) {
 							glitchColor = 0xFF2255FF;
-						} else if (glitchLineIndex % 4 == 1) {
+						}
+						else if (glitchLineIndex % 4 == 1) {
 							glitchColor = 0xAA22FFFF;
-						} else if (glitchLineIndex % 4 == 2) {
+						}
+						else if (glitchLineIndex % 4 == 2) {
 							glitchColor = WHITE;
 						}
 
@@ -8437,7 +8845,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							kFillModeSolid
 						);
 					}
-				} else {
+				}
+				else {
 
 					// 通常の爆弾の爆発（当たる範囲を、だんだん薄くなる円で見せる）
 					unsigned int bombFadeAlpha = (unsigned int)(255.0f * (float)bombs[bombDrawIndex].life / 25.0f);
@@ -8492,15 +8901,107 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				localY[cornerIndex] * bossCos;
 		}
 
-		// 第2形態のボス描画
-		if (bossPhase == 2 && bossState == 0) {
+		// 第1形態は画像、第2・第3形態は今まで通りの四角形
+		const float kBoss1ImageSize = 60.0f;                              // enemy.png の大きさ
+		const float boss1Scale = bossRadius * 2.0f / kBoss1ImageSize;     // 当たり判定の大きさに合わせる（3倍）
+
+		if (bossPhase == 1) {
+
+			// 突進の準備中と突進中は、赤くして知らせる
+			unsigned int boss1Color = (bossState == 1 || bossState == 2) ? 0xFF6666FF : WHITE;
+
+			Novice::DrawSprite(
+				(int)(bossX - bossRadius) + screenShakeX,
+				(int)(bossY - bossRadius) + screenShakeY,
+				boss1Texture,
+				boss1Scale,
+				boss1Scale,
+				0.0f,
+				boss1Color
+			);
+		}
+		else if (bossState == 5) {
+
+			// 召喚中は、syoukan.png の3コマを順番に表示する
+			int summonImageFrame = (bossSummonAnimationTimer / 8) % 3;
+
+			Novice::DrawSpriteRect(
+				(int)(bossX - 128.0f) + screenShakeX,
+				(int)(bossY - 128.0f) + screenShakeY,
+				summonImageFrame * 128,
+				0,
+				128,
+				128,
+				syoukanTexture,
+				(128.0f / 384.0f) * 2.0f,
+				2.0f,
+				0.0f,
+				WHITE
+			);
+		}
+		else if (bossPhase == 2 && (bossState == 1 || bossState == 2)) {
+
+			// 突進の準備中は、準備が進むほど次のコマへ。最後のコマ（8コマ目）になったら突進
+			int chargeFrame = 7;
+
+			if (bossState == 1) {
+
+				chargeFrame = 0;
+
+				if (bossChargeWarnMax > 0) {
+					float chargeProgress = 1.0f - (float)bossAttackTimer / (float)bossChargeWarnMax;
+					chargeFrame = (int)(chargeProgress * 8.0f);
+				}
+
+				if (chargeFrame < 0) { chargeFrame = 0; }
+				if (chargeFrame > 7) { chargeFrame = 7; }
+			}
+
+			Novice::DrawSpriteRect(
+				(int)(bossX - 123) + screenShakeX,
+				(int)(bossY - 128) + screenShakeY,
+				chargeFrame * 128,
+				0,
+				128,
+				128,
+				bossChargeTexture,
+				0.24f,   // 待機（boss1.png）と同じ大きさ：1コマ分の横比 0.125 × 1.92
+				2.0f,    // 縦は待機と同じ 2.0 倍
+				0.0f,
+				WHITE
+			);
+		}
+		else if (bossPhase == 2 && bossState == 15) {
+
+			// 構えている間と近づく間は3枚目で止める。着いたら4〜7枚目でひっかく
+			int slapDrawFrame = 2;
+
+			if (bossSlapStage == 2) {
+				slapDrawFrame = getSlapSwingFrame(bossSlapFrame);
+			}
+
+			Novice::DrawSpriteRect(
+				(int)(bossX - kSlapDrawLeft) + screenShakeX,
+				(int)(bossY - kSlapDrawTop) + screenShakeY,
+				slapDrawFrame * 128,
+				0,
+				128,
+				128,
+				bossSlapSideLeft ? bossSlapTexture : bossSlapFlipTexture,
+				(128.0f / 896.0f) * kSlapScaleX,
+				kSlapScaleY,
+				0.0f,
+				WHITE
+			);
+		}
+		else if (bossPhase == 2 && bossState == 0) {
 
 			// 攻撃までの待機中はIdle
 			if (bossAttackTimer > kBossMoveStartFrames) {
 
 				Novice::DrawSpriteRect(
-					(int)(bossX - 64) + screenShakeX,
-					(int)(bossY - 113) + screenShakeY,
+					(int)(bossX - 123) + screenShakeX,
+					(int)(bossY - 128) + screenShakeY,
 					bossIdleAnimationFrame * 128,
 					0,
 					128,
@@ -8516,8 +9017,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			else if (bossSpeedX > 0.0f) {
 
 				Novice::DrawSprite(
-					(int)(bossX - 113) + screenShakeX,
-					(int)(bossY - 113) + screenShakeY,
+					(int)(bossX - 128) + screenShakeX,
+					(int)(bossY - 128) + screenShakeY,
 					bossRightTexture,
 					2.0f,
 					2.0f,
@@ -8529,8 +9030,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			else {
 
 				Novice::DrawSprite(
-					(int)(bossX - 113) + screenShakeX,
-					(int)(bossY - 113) + screenShakeY,
+					(int)(bossX - 128) + screenShakeX,
+					(int)(bossY - 128) + screenShakeY,
 					bossLeftTexture,
 					2.0f,
 					2.0f,
@@ -8539,34 +9040,9 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				);
 			}
 		}
-
-		// 第2形態の召喚中
-		else if (bossPhase == 2 && bossState == 5) {
-
-			const int kSummonFrameNum = 3;
-
-			// 召喚の経過フレーム(bossAttackTimer は100から減っていく)
-			int summonElapsed = 100 - bossAttackTimer;
-
-			// 8フレームごとにコマを切り替える
-			int summonFrame = (summonElapsed / 8) % kSummonFrameNum;
-
-			Novice::DrawSpriteRect(
-				(int)bossX - 113 + screenShakeX,
-				(int)bossY - 113 + screenShakeY,
-				summonFrame * 128, 0,
-				128, 128,
-				bossSummonTexture,
-				0.6f, 2.0f,
-				0.0f, WHITE
-			);
-		}
-
-		// それ以外は従来の四角形
-		// ここは今までのDrawTriangleをそのまま残す
 		else {
 
-			// それ以外は今まで通り四角形を描画
+			// 四角形を描画
 			Novice::DrawTriangle(
 				(int)cornerX[0] + screenShakeX,
 				(int)cornerY[0] + screenShakeY,
@@ -8589,8 +9065,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				kFillModeSolid
 			);
 		}
-
-
 
 		// 第2形態の十字レーザー中のエフェクト
 		if (bossPhase == 2 && bossState == 7) {
@@ -8617,6 +9091,42 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		for (int cloneDrawIndex = 0; cloneDrawIndex < kMaxBossClones; cloneDrawIndex++) {
 
 			if (!bossClones[cloneDrawIndex].isExist) {
+				continue;
+			}
+
+			// 第1形態の分身は、同じ画像を紫がかった半透明で描く
+			if (bossPhase == 1) {
+
+				Novice::DrawSprite(
+					(int)(bossClones[cloneDrawIndex].x - bossRadius) + screenShakeX,
+					(int)(bossClones[cloneDrawIndex].y - bossRadius) + screenShakeY,
+					boss1Texture,
+					boss1Scale,
+					boss1Scale,
+					0.0f,
+					0xAA66FFAA
+				);
+
+				continue;
+			}
+
+			// 第2形態の分身も、本体の突進と同じ絵（8コマ目）を紫がかった半透明で描く
+			if (bossPhase == 2) {
+
+				Novice::DrawSpriteRect(
+					(int)(bossClones[cloneDrawIndex].x - 123) + screenShakeX,
+					(int)(bossClones[cloneDrawIndex].y - 128) + screenShakeY,
+					7 * 128,
+					0,
+					128,
+					128,
+					bossChargeTexture,
+					0.24f,
+					2.0f,
+					0.0f,
+					0xAA66FFAA
+				);
+
 				continue;
 			}
 
@@ -8654,7 +9164,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		// スローモーションの更新
 		if (slowMotionTimer > 0) {
 			slowMotionTimer--;
-		} else {
+		}
+		else {
 			gameSpeed = 1.0f;
 		}
 
@@ -8985,7 +9496,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					0.0f,
 					WHITE
 				);
-			} else {
+			}
+			else {
 
 				// ふだん：bomb.png をパラパラ動かす
 				int bombFrame = ((300 - summons[summonDrawIndex].life) / kBombAnimeInterval) % kBombFrameCount;
@@ -9003,6 +9515,28 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					bombScale,
 					0.0f,
 					WHITE
+				);
+			}
+		}
+
+		// 青目の間は、プレイヤーを青いオーラで包む（プレイヤー本体より先に描く）
+		if (isBlueEyeOpen && !isPlayerDead) {
+
+			float blueAuraPulse = sinf((float)bg3Timer * 0.15f) * 5.0f;
+
+			// 薄い丸を重ねて、中心ほど濃くする
+			for (int blueAuraIndex = 0; blueAuraIndex < 6; blueAuraIndex++) {
+
+				int blueAuraSize = (int)(60.0f - 6.0f * (float)blueAuraIndex + blueAuraPulse);
+
+				Novice::DrawEllipse(
+					(int)playerX + screenShakeX,
+					(int)playerY + screenShakeY,
+					blueAuraSize,
+					blueAuraSize,
+					0.0f,
+					0x2266FF22,
+					kFillModeSolid
 				);
 			}
 		}
@@ -9207,14 +9741,16 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 		if (attackType == 1) {
 			Novice::ScreenPrintf(10, 70, "Attack : 1 - Round Bullet (X : switch)");
-		} else {
+		}
+		else {
 			Novice::ScreenPrintf(10, 70, "Attack : 2 - Laser (X : switch)");
 		}
 		Novice::ScreenPrintf(50, 90, "Current Frame : %d", currentFrame);
 		Novice::ScreenPrintf(10, 110, "Allies : %d", allyCount);
 		if (attackType == 1) {
 			Novice::ScreenPrintf(10, 150, "Dash x4 in a SQUARE : summon %d allies (used up by MEGA LASER)", kSquareAllyCount);
-		} else if (attackType == 2) {
+		}
+		else if (attackType == 2) {
 			Novice::ScreenPrintf(10, 150, "Dash x4 in a SQUARE : MEGA LASER (uses %d allies)", kMegaLaserAllyCost);
 		}
 		Novice::ScreenPrintf(10, 130, "SHIFT : skip (%s)", (bossPhase == 2) ? "to FORM 3" : (bossPhase >= 3) ? "to TITLE" : "to FORM 2");
@@ -9227,7 +9763,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 			if (hpDrawIndex < playerHp) {
 				Novice::DrawBox(1480 + hpDrawIndex * 52, 30, 40, 40, 0.0f, 0xFF4466FF, kFillModeSolid);
-			} else {
+			}
+			else {
 				Novice::DrawBox(1480 + hpDrawIndex * 52, 30, 40, 40, 0.0f, 0x886677FF, kFillModeWireFrame);
 			}
 		}
