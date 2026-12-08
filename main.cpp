@@ -583,8 +583,12 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int bossRightTexture = Novice::LoadTexture("./Resources/bossRight.png");
 
+	int bossLaserEffectTexture = Novice::LoadTexture("./Resources/bossreza.png");
+
 	int bossIdleAnimationTimer = 0;
 	int bossIdleAnimationFrame = 0;
+
+	int bossLaserEffectFrame = 0;
 	// 敵（ボスが召喚してくるエネミー）の連番画像
 	int bombTexture = Novice::LoadTexture("./Resources/bomb.png");
 	// 敵が爆発する前に膨らむ画像（ボム兵みたいなもの）の連番画像
@@ -8559,6 +8563,27 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				(int)cornerY[3] + screenShakeY,
 				bossColor,
 				kFillModeSolid
+			);
+		}
+
+		// 第2形態の十字レーザー中のエフェクト
+		if (bossPhase == 2 && bossState == 7) {
+
+			// 8フレームごとにコマを切り替える
+			bossLaserEffectFrame = (bossBigTimer / 8) % 3;
+
+			Novice::DrawSpriteRect(
+				(int)bossX - 113 + screenShakeX,
+				(int)bossY - 113 + screenShakeY,
+				bossLaserEffectFrame * 128,
+				0,
+				128,
+				128,
+				bossLaserEffectTexture,
+				0.6f,
+				2.0f,
+				0.0f,
+				WHITE
 			);
 		}
 
