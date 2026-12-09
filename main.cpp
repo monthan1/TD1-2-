@@ -19,7 +19,7 @@ enum SCENE
 // 星1つ分の情報
 struct SpaceStar {
 
-	float x;           // 星の横方向の座標
+	float x;           
 	float y;           // 星の縦方向の座標
 
 	float radius;      // 星の大きさ
