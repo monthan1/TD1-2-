@@ -350,7 +350,7 @@ static const unsigned char kPixelFont[4][7] = {
 };
 
 // 星空の画面サイズ
-const int kStarScreenWidth = 2000;
+const int kStarScreenWidth = 1920;
 const int kStarScreenHeight = 1180;
 
 
@@ -398,7 +398,7 @@ void InitializeStarLayer(
 		// 星の大きさをランダムに決める
 		layer.stars[starIndex].radius =
 			minRadius +
-			(float)(rand() % 1236) / 2743.0f * (maxRadius - minRadius);
+			(float)rand() / RAND_MAX * (maxRadius - minRadius);
 
 
 		// 星の明るさをランダムに決める
