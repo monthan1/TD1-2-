@@ -653,6 +653,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int reza = Novice::LoadAudio("./Resources/bi-mu.mp3");
 	int nagareza = Novice::LoadAudio("./Resources/nagareza.mp3");
+	int tame = Novice::LoadAudio("./Resources/tame.mp3");        // 極太レーザーの溜め中の音
+	int megaBeam = Novice::LoadAudio("./Resources/10bi-mu.mp3"); // 極太レーザーを撃つときの音
+	int tameVoice = -1;
+	int megaBeamVoice = -1;
 
 	// コントローラーアニメーション
 	int controllerAnimationTimer = 0;
@@ -2312,6 +2316,14 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		bossBigHit = 0;
 
 		// 溜め技
+		if (tameVoice != -1) {
+			Novice::StopAudio(tameVoice);
+			tameVoice = -1;
+		}
+		if (megaBeamVoice != -1) {
+			Novice::StopAudio(megaBeamVoice);
+			megaBeamVoice = -1;
+		}
 		if (nagarezaVoice != -1) {
 			Novice::StopAudio(nagarezaVoice);
 			nagarezaVoice = -1;
@@ -6438,6 +6450,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 						megaLaserState = 1;
 						megaLaserTimer = 0;
+						tameVoice = Novice::PlayAudio(tame, 0, 0.5f);
 						megaLaserAngle = atan2f(bossY - megaLaserY, bossX - megaLaserX);
 
 						// 砲台（ひし形・小さな長方形）は出さない
@@ -6557,6 +6570,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					megaLaserState = 2;
 					megaLaserTimer = 0;
 					screenShakeTimer = 20;
+					if (tameVoice != -1) {
+						Novice::StopAudio(tameVoice);
+						tameVoice = -1;
+					}
+					megaBeamVoice = Novice::PlayAudio(megaBeam, 0, 0.5f);
 				}
 			} else {
 
@@ -6635,6 +6653,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 				// 5秒たった、またはボスのシールドが壊れたら終わり（普通の攻撃の終わりと同じ後片付け）
 				if (megaLaserTimer >= kMegaFireFrames || bossShield <= 0 || shieldBreakEffectTimer > 0) {
 
+					if (megaBeamVoice != -1) {
+						Novice::StopAudio(megaBeamVoice);
+						megaBeamVoice = -1;
+					}
 					megaLaserState = 0;
 					megaLaserTimer = 0;
 
