@@ -1587,7 +1587,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int isPlayerDead = 0;                        // 1 = やられた
 	int playerDeadTimer = 0;
 	const int kPlayerDeadFrames = 150;           // やられてから敵集めに戻るまで（2.5秒）
-	const int kPlayerHealIntervalFrames = 600;   // 体力が回復する間隔（10秒 = 60フレーム × 10）
+	const int kPlayerHealIntervalFrames = 1200;   // 体力が回復する間隔（10秒 = 60フレーム × 10）
 	const int kPlayerHealAmount = 1;             // 1回で回復する体力
 	int playerHealTimer = 0;                     // 次の回復までの数え（体力が満タンの間は 0 のまま）
 	int playerHealFlashTimer = 0;                // 回復したときに体力ゲージを光らせる時間
