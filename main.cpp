@@ -19,7 +19,7 @@ enum SCENE
 // 星1つ分の情報
 struct SpaceStar {
 
-	float x;           
+	float x;           // 星の横方向の座標
 	float y;           // 星の縦方向の座標
 
 	float radius;      // 星の大きさ
@@ -1631,6 +1631,7 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
 	int attackType = 1;
 	int hasSwitchedAttack = 0;   // 1 = 攻撃を一度でも切り替えた（切り替えたら、案内の文字は出さない）
+	int attackSwitchFlashTimer = 0;   // 攻撃を切り替えた直後、プレイヤーの輪を光らせる残りフレーム
 
 	// ステージ（ボス戦前）の設定
 	const int kSceneStage = 0;
@@ -6888,8 +6889,13 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			attackType = (attackType == 1) ? 2 : 1;
 		}
 
+		if (attackSwitchFlashTimer > 0) {
+			attackSwitchFlashTimer--;
+		}
+
 		if (attackType != attackTypeBeforeSwitch) {
 			hasSwitchedAttack = 1;
+			attackSwitchFlashTimer = 20;
 		}
 
 		if (moveX != 0.0f || moveY != 0.0f) {
@@ -10516,6 +10522,43 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			);
 		}
 
+		// 今の攻撃（弾 / レーザー）の目印：プレイヤーのまわりの輪と、頭の上のマーク
+		// 弾 = 水色の丸、レーザー = 橙色の棒
+		if (!isPlayerDead) {
+
+			unsigned int attackModeRgb = (attackType == 1) ? 0x66DDFF00 : 0xFFAA2200;
+
+			int attackMarkX = (int)playerX + screenShakeX;
+			int attackMarkY = (int)playerY + screenShakeY;
+			int attackRingSize = (int)playerRadius + 10;
+
+			// 切り替えた直後は、輪が外へ広がりながら消える
+			if (attackSwitchFlashTimer > 0) {
+
+				int flashSize = attackRingSize + (20 - attackSwitchFlashTimer) * 3;
+				unsigned int flashAlpha = (unsigned int)(attackSwitchFlashTimer * 12);
+
+				Novice::DrawEllipse(attackMarkX, attackMarkY, flashSize, flashSize, 0.0f, attackModeRgb | flashAlpha, kFillModeWireFrame);
+				Novice::DrawEllipse(attackMarkX, attackMarkY, attackRingSize, attackRingSize, 0.0f, attackModeRgb | 0x44, kFillModeSolid);
+			}
+
+			Novice::DrawEllipse(attackMarkX, attackMarkY, attackRingSize, attackRingSize, 0.0f, attackModeRgb | 0xCC, kFillModeWireFrame);
+
+			// 頭の上のマーク
+			int attackIconY = attackMarkY - (int)playerRadius - 34;
+
+			if (attackType == 1) {
+				Novice::DrawEllipse(attackMarkX, attackIconY, 11, 11, 0.0f, 0x66DDFF55, kFillModeSolid);
+				Novice::DrawEllipse(attackMarkX, attackIconY, 7, 7, 0.0f, 0x66DDFFFF, kFillModeSolid);
+				Novice::DrawEllipse(attackMarkX, attackIconY, 3, 3, 0.0f, 0xFFFFFFFF, kFillModeSolid);
+			}
+			else {
+				Novice::DrawBox(attackMarkX - 20, attackIconY - 7, 40, 14, 0.0f, 0xFFAA2255, kFillModeSolid);
+				Novice::DrawBox(attackMarkX - 16, attackIconY - 4, 32, 8, 0.0f, 0xFFAA22FF, kFillModeSolid);
+				Novice::DrawBox(attackMarkX - 16, attackIconY - 1, 32, 2, 0.0f, 0xFFFFFFFF, kFillModeSolid);
+			}
+		}
+
 		// 火花パーティクル描画
 		for (int sparkDrawIndex = 0; sparkDrawIndex < kMaxSparks; sparkDrawIndex++) {
 
@@ -10760,6 +10803,49 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		}
 
 		Novice::DrawBox(kHpBarX, kHpBarY, kHpBarWidth, kHpBarHeight, 0.0f, 0xFFFFFFFF, kFillModeWireFrame);
+
+		// 今の攻撃（弾 / レーザー）の表示：2つ並べて、使っているほうだけ明るく光る
+		{
+			const int kModeHudX = 1480;
+			const int kModeHudY = 122;
+			const int kModeHudW = 126;
+			const int kModeHudH = 46;
+			const int kModeHudGap = 8;
+
+			for (int modeHudIndex = 1; modeHudIndex <= 2; modeHudIndex++) {
+
+				int modeHudLeft = kModeHudX + (modeHudIndex - 1) * (kModeHudW + kModeHudGap);
+				bool isModeActive = (attackType == modeHudIndex);
+				unsigned int modeHudRgb = (modeHudIndex == 1) ? 0x66DDFF00 : 0xFFAA2200;
+				int modeCenterX = modeHudLeft + kModeHudW / 2;
+				int modeCenterY = kModeHudY + kModeHudH / 2;
+
+				Novice::DrawBox(modeHudLeft, kModeHudY, kModeHudW, kModeHudH, 0.0f, 0x000000AA, kFillModeSolid);
+
+				if (isModeActive) {
+					Novice::DrawBox(modeHudLeft, kModeHudY, kModeHudW, kModeHudH, 0.0f, modeHudRgb | 0x55, kFillModeSolid);
+				}
+
+				Novice::DrawBox(modeHudLeft, kModeHudY, kModeHudW, kModeHudH, 0.0f, isModeActive ? (modeHudRgb | 0xFF) : 0xFFFFFF44, kFillModeWireFrame);
+
+				unsigned int iconRgb = isModeActive ? modeHudRgb : 0x77777700;
+				unsigned int iconAlpha = isModeActive ? 0xFF : 0x99;
+
+				if (modeHudIndex == 1) {
+					// 弾：丸と、うしろに伸びる残像
+					Novice::DrawEllipse(modeCenterX - 26, modeCenterY, 4, 4, 0.0f, iconRgb | (iconAlpha / 3), kFillModeSolid);
+					Novice::DrawEllipse(modeCenterX - 14, modeCenterY, 6, 6, 0.0f, iconRgb | (iconAlpha / 2), kFillModeSolid);
+					Novice::DrawEllipse(modeCenterX + 4, modeCenterY, 9, 9, 0.0f, iconRgb | iconAlpha, kFillModeSolid);
+					Novice::DrawEllipse(modeCenterX + 4, modeCenterY, 4, 4, 0.0f, 0xFFFFFF00 | iconAlpha, kFillModeSolid);
+				}
+				else {
+					// レーザー：長い棒
+					Novice::DrawBox(modeCenterX - 40, modeCenterY - 7, 80, 14, 0.0f, iconRgb | (iconAlpha / 3), kFillModeSolid);
+					Novice::DrawBox(modeCenterX - 38, modeCenterY - 4, 76, 8, 0.0f, iconRgb | iconAlpha, kFillModeSolid);
+					Novice::DrawBox(modeCenterX - 38, modeCenterY - 1, 76, 2, 0.0f, 0xFFFFFF00 | iconAlpha, kFillModeSolid);
+				}
+			}
+		}
 
 		// ダッシュのスタミナ（HPの下）。目盛りの1つぶんがダッシュ1回
 
