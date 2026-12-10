@@ -1587,6 +1587,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	int isPlayerDead = 0;                        // 1 = やられた
 	int playerDeadTimer = 0;
 	const int kPlayerDeadFrames = 150;           // やられてから敵集めに戻るまで（2.5秒）
+	const int kPlayerHealIntervalFrames = 600;   // 体力が回復する間隔（10秒 = 60フレーム × 10）
+	const int kPlayerHealAmount = 1;             // 1回で回復する体力
+	int playerHealTimer = 0;                     // 次の回復までの数え（体力が満タンの間は 0 のまま）
+	int playerHealFlashTimer = 0;                // 回復したときに体力ゲージを光らせる時間
 
 	// 爆弾の爆発の大きさ（当たる範囲と、爆発の円の大きさ）
 	const float kBombExplosionRadius = 120.0f;         // 通常の爆弾
@@ -2462,6 +2466,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		playerHp = kPlayerMaxHp;
 		playerHpShown = (float)kPlayerMaxHp;
 		playerInvincibleTimer = 0;
+		playerHealTimer = 0;
+		playerHealFlashTimer = 0;
 		isPlayerDead = 0;
 		playerDeadTimer = 0;
 		stamina = kStaminaMax;
@@ -7142,6 +7148,30 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			}
 		}
 
+		// 10秒に1回、体力が回復する（体力が減っている間だけ数える）
+		if (playerHealFlashTimer > 0) {
+			playerHealFlashTimer--;
+		}
+
+		if (!isPlayerDead && playerHp > 0 && playerHp < kPlayerMaxHp) {
+
+			playerHealTimer++;
+
+			if (playerHealTimer >= kPlayerHealIntervalFrames) {
+				playerHealTimer = 0;
+				playerHp += kPlayerHealAmount;
+
+				if (playerHp > kPlayerMaxHp) {
+					playerHp = kPlayerMaxHp;
+				}
+
+				playerHealFlashTimer = 30;
+			}
+		}
+		else {
+			playerHealTimer = 0;
+		}
+
 		// スタミナが足りないのにダッシュを押したら、ゲージを赤く点滅させる
 		if ((Controller::IsPressed(kPadButton10) || (keys[DIK_SPACE] && !preKeys[DIK_SPACE])) &&
 			!isAttacking && !isPlayerDead && stamina < kDashStaminaCost) {
@@ -10803,6 +10833,11 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		}
 
 		Novice::DrawBox(kHpBarX, kHpBarY, kHpBarWidth, kHpBarHeight, 0.0f, 0xFFFFFFFF, kFillModeWireFrame);
+
+		// 回復したとき、体力ゲージが緑に光る
+		if (playerHealFlashTimer > 0) {
+			Novice::DrawBox(kHpBarX, kHpBarY, kHpBarWidth, kHpBarHeight, 0.0f, 0x66FF8800 | (playerHealFlashTimer * 6), kFillModeSolid);
+		}
 
 		// 今の攻撃（弾 / レーザー）の表示：2つ並べて、使っているほうだけ明るく光る
 		{
